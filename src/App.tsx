@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Board } from './features/board/Board';
 import { NumberPad } from './features/pad/NumberPad';
+import { HintPanel } from './features/hint/HintPanel';
+import { TheoryPanel } from './features/theory/TheoryPanel';
 import { UpdateBar } from './pwa/UpdateBar';
 import { useInstallPrompt } from './pwa/install';
 import { APP_NAME, APP_VERSION } from './shared/config';
@@ -37,6 +39,10 @@ export function App() {
 
   const difficulty = useGameStore((s) => s.difficulty);
   const noteMode = useGameStore((s) => s.noteMode);
+  const theoryMode = useGameStore((s) => s.theoryMode);
+  const activeHint = useGameStore((s) => s.activeHint);
+  const completionNotice = useGameStore((s) => s.completionNotice);
+  const isSolved = useGameStore((s) => s.isSolved);
   const lockedDigit = useGameStore((s) => s.lockedDigit);
   const activeOverlay = useGameStore((s) => s.activeOverlay);
   const theme = useGameStore((s) => s.theme);
@@ -44,6 +50,7 @@ export function App() {
   const showTimer = useGameStore((s) => s.showTimer);
   const soundEnabled = useGameStore((s) => s.soundEnabled);
   const hapticsEnabled = useGameStore((s) => s.hapticsEnabled);
+  const pureMode = useGameStore((s) => s.pureMode);
   const elapsedSeconds = useGameStore((s) => s.elapsedSeconds);
   const isGenerating = useGameStore((s) => s.isGenerating);
   const historyLength = useGameStore((s) => s.history.length);
@@ -51,6 +58,9 @@ export function App() {
   const hydrate = useGameStore((s) => s.hydrate);
   const startNewGame = useGameStore((s) => s.startNewGame);
   const toggleNoteMode = useGameStore((s) => s.toggleNoteMode);
+  const toggleTheoryMode = useGameStore((s) => s.toggleTheoryMode);
+  const requestHint = useGameStore((s) => s.requestHint);
+  const dismissCompletionNotice = useGameStore((s) => s.dismissCompletionNotice);
   const setLockedDigit = useGameStore((s) => s.setLockedDigit);
   const undo = useGameStore((s) => s.undo);
   const setOverlay = useGameStore((s) => s.setOverlay);
@@ -123,16 +133,16 @@ export function App() {
     {
       id: 'theory',
       label: 'Teori',
-      active: false,
-      disabled: true,
-      onTrigger: () => {},
+      active: theoryMode,
+      disabled: false,
+      onTrigger: () => toggleTheoryMode(),
     },
     {
       id: 'hint',
       label: 'İpucu',
-      active: false,
-      disabled: true,
-      onTrigger: () => {},
+      active: activeHint !== null,
+      disabled: false,
+      onTrigger: () => requestHint(),
     },
   ] as const;
 
@@ -176,6 +186,23 @@ export function App() {
             Yeni bulmaca üretiliyor...
           </span>
         )}
+        {isSolved && (
+          <span className="rounded-full border border-accent/50 bg-accent/15 px-3 py-0.5 text-xs font-semibold text-accent">
+            Bulmaca tamamlandı
+          </span>
+        )}
+        {completionNotice && (
+          <div className="flex items-center gap-2 rounded-xl border border-accent/45 bg-surface px-3 py-1.5 text-xs text-accent">
+            <span>{completionNotice}</span>
+            <button
+              type="button"
+              onClick={dismissCompletionNotice}
+              className="text-muted underline"
+            >
+              Tamam
+            </button>
+          </div>
+        )}
         {lockedDigit !== null && (
           <div className="flex items-center gap-2 rounded-full border border-accent/45 bg-surface px-3 py-0.5 text-xs text-accent">
             <span>Hızlı mod aktif: {lockedDigit}</span>
@@ -189,6 +216,8 @@ export function App() {
           </div>
         )}
         <Board />
+        <TheoryPanel />
+        <HintPanel hint={activeHint} />
       </section>
 
       <section className="flex flex-col gap-2 px-0.5">
@@ -346,6 +375,17 @@ export function App() {
                 );
               })}
             </div>
+
+            <button
+              type="button"
+              onClick={() => updatePrefs({ pureMode: !pureMode })}
+              className="flex items-center justify-between rounded-xl border border-border bg-bg px-3.5 py-2.5 text-sm"
+            >
+              <span>Saf Mod (anlık hata gizli)</span>
+              <span className="text-xs font-medium text-accent">
+                {pureMode ? 'Açık' : 'Kapalı'}
+              </span>
+            </button>
 
             <button
               type="button"

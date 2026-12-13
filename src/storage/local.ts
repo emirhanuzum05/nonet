@@ -30,6 +30,7 @@ export interface PersistedPrefs {
   readonly showTimer: boolean;
   readonly soundEnabled: boolean;
   readonly hapticsEnabled: boolean;
+  readonly pureMode: boolean;
 }
 
 export const DEFAULT_PREFS: PersistedPrefs = {
@@ -38,6 +39,7 @@ export const DEFAULT_PREFS: PersistedPrefs = {
   showTimer: false,
   soundEnabled: true,
   hapticsEnabled: true,
+  pureMode: false,
 };
 
 export function saveMeta(): void {
@@ -110,6 +112,7 @@ export function loadPrefsLocal(): PersistedPrefs {
       soundEnabled: parsed.soundEnabled !== undefined ? Boolean(parsed.soundEnabled) : true,
       hapticsEnabled:
         parsed.hapticsEnabled !== undefined ? Boolean(parsed.hapticsEnabled) : true,
+      pureMode: Boolean(parsed.pureMode),
     };
   } catch {
     return DEFAULT_PREFS;

@@ -1,5 +1,6 @@
 import { memo, useCallback, useRef, useState, type PointerEvent, type KeyboardEvent } from 'react';
 import { getCellAtPointer, stepCellByKey, useGameStore } from '../../game/store';
+import { deriveStitchBoard, evaluateTheoryConflicts } from '../../game/goldenStitch';
 
 interface BoardCellProps {
   readonly index: number;
@@ -10,6 +11,8 @@ const BoardCell = memo(function BoardCell({ index }: BoardCellProps) {
 
   const isGiven = useGameStore((s) => (s.initialPuzzle[index] ?? 0) !== 0);
   const value = useGameStore((s) => s.grid[index] ?? 0);
+  const theoryVal = useGameStore((s) => s.theoryGrid[index] ?? 0);
+  const theoryMode = useGameStore((s) => s.theoryMode);
   const noteMask = useGameStore((s) => s.notes[index] ?? 0);
   const isSelected = useGameStore((s) => s.selectedCell === index);
   const selectedValue = useGameStore((s) =>
@@ -22,6 +25,34 @@ const BoardCell = memo(function BoardCell({ index }: BoardCellProps) {
   const waveSeq = useGameStore((s) => s.waveSeq);
   const isNineGlow = useGameStore((s) => s.nineGlowCells.includes(index));
   const nineGlowSeq = useGameStore((s) => s.nineGlowSeq);
+
+  const stitchState = useGameStore((s) => {
+    const summary = deriveStitchBoard(
+      s.initialPuzzle,
+      s.solution,
+      s.grid,
+      s.history,
+      s.pureMode,
+      s.isSolved,
+    );
+    return summary.states[index] ?? 'none';
+  });
+
+  const isTheoryConflict = useGameStore((s) => {
+    if (!s.theoryMode) return false;
+    const rep = evaluateTheoryConflicts(s.grid, s.theoryGrid);
+    return rep.conflictingCells.includes(index);
+  });
+
+  const hintHighlight = useGameStore((s) => {
+    if (!s.activeHint) return 'none';
+    if (s.activeHint.kind === 'error') {
+      return s.activeHint.conflictCells.includes(index) ? 'evidence' : 'none';
+    }
+    if (s.activeHint.evidenceCells.includes(index)) return 'evidence';
+    if (s.activeHint.tier >= 1 && s.activeHint.regionCells.includes(index)) return 'region';
+    return 'none';
+  });
 
   const row = Math.floor(index / 9);
   const col = index % 9;
@@ -45,13 +76,19 @@ const BoardCell = memo(function BoardCell({ index }: BoardCellProps) {
     row === 8 ? 'border-b-2 border-b-given/55' : '',
   ].join(' ');
 
-  const bgClass = isSelected
-    ? 'bg-accent/25'
-    : isSameDigit
-      ? 'bg-user/20'
-      : isPeer
-        ? 'bg-surface'
-        : 'bg-bg';
+  const bgClass = isTheoryConflict
+    ? 'bg-accent/30'
+    : hintHighlight === 'evidence'
+      ? 'bg-accent/25'
+      : hintHighlight === 'region'
+        ? 'bg-user/15'
+        : isSelected
+          ? 'bg-accent/25'
+          : isSameDigit
+            ? 'bg-user/20'
+            : isPeer
+              ? 'bg-surface'
+              : 'bg-bg';
 
   const animClass = isNineGlow
     ? 'anim-nine-glow'
@@ -68,9 +105,14 @@ const BoardCell = memo(function BoardCell({ index }: BoardCellProps) {
   const delayStyle =
     waveDelay !== undefined ? { animationDelay: `${waveDelay}ms` } : undefined;
 
+  const displayedDigit = value !== 0 ? value : theoryMode ? theoryVal : 0;
+  const isGhostTheory = value === 0 && theoryMode && theoryVal !== 0;
+
   const label =
-    value !== 0
-      ? `Satır ${row + 1}, Sütun ${col + 1}, değer ${value}${isGiven ? ', sabit' : ''}`
+    displayedDigit !== 0
+      ? `Satır ${row + 1}, Sütun ${col + 1}, değer ${displayedDigit}${
+          isGiven ? ', sabit' : isGhostTheory ? ', teori' : ''
+        }`
       : `Satır ${row + 1}, Sütun ${col + 1}, boş`;
 
   return (
@@ -87,7 +129,40 @@ const BoardCell = memo(function BoardCell({ index }: BoardCellProps) {
         pressed ? 'scale-95' : 'scale-100'
       }`}
     >
-      {value !== 0 ? (
+      {stitchState === 'cracked' && (
+        <svg
+          viewBox="0 0 36 36"
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 h-full w-full text-accent/80"
+        >
+          <path
+            d="M6 5 L14 13 L11 19 L21 26 L18 32"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+          />
+        </svg>
+      )}
+
+      {stitchState === 'stitched' && (
+        <svg
+          viewBox="0 0 36 36"
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 h-full w-full text-accent"
+        >
+          <path
+            d="M4 30 Q18 25 32 30"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeDasharray="3 2"
+            strokeLinecap="round"
+          />
+        </svg>
+      )}
+
+      {displayedDigit !== 0 ? (
         <span
           key={animKey}
           style={{
@@ -97,10 +172,12 @@ const BoardCell = memo(function BoardCell({ index }: BoardCellProps) {
           className={`leading-none ${animClass} ${
             isGiven
               ? 'text-lg font-bold text-given sm:text-xl'
-              : 'text-lg font-semibold text-user sm:text-xl'
+              : isGhostTheory
+                ? 'text-lg font-medium italic text-user/55 sm:text-xl'
+                : 'text-lg font-semibold text-user sm:text-xl'
           }`}
         >
-          {value}
+          {displayedDigit}
         </span>
       ) : noteMask !== 0 ? (
         <div className="grid h-full w-full grid-cols-3 grid-rows-3 place-items-center p-0.5">

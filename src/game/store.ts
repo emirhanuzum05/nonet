@@ -5,10 +5,18 @@ import {
   createEmptyGrid,
   findConflictingCells,
   generatePuzzle,
+  isGridSolved,
+  type CandidateElimination,
   type Difficulty,
   type Grid,
+  type HintTier,
+  type PlacementAction,
+  type TechniqueId,
 } from '../engine';
-import type { CandidateBoard } from '../engine/techniques';
+import {
+  clearCandidate,
+  type CandidateBoard,
+} from '../engine/techniques';
 import {
   DEFAULT_PREFS,
   loadActiveGameLocal,
@@ -27,8 +35,25 @@ import {
 } from './history';
 import { puzzlePool } from './puzzlePool';
 import { computeCompletionWave, hapticsEngine, soundEngine } from '../juice';
+import { evaluateTheoryConflicts } from './goldenStitch';
 
 export type ActiveOverlay = 'none' | 'difficulty' | 'prefs';
+
+export type ActiveHintState =
+  | {
+      readonly kind: 'error';
+      readonly conflictCells: readonly number[];
+    }
+  | {
+      readonly kind: 'technique';
+      readonly tier: HintTier;
+      readonly technique: TechniqueId;
+      readonly regionCells: readonly number[];
+      readonly evidenceCells: readonly number[];
+      readonly placement?: PlacementAction;
+      readonly eliminations: readonly CandidateElimination[];
+    }
+  | null;
 
 export interface GameStore {
   seed: string;
@@ -39,6 +64,10 @@ export interface GameStore {
   history: HistoryEvent[];
   grid: Grid;
   notes: CandidateBoard;
+  theoryMode: boolean;
+  theoryGrid: Grid;
+  activeHint: ActiveHintState;
+  completionNotice: string | null;
   selectedCell: number | null;
   noteMode: boolean;
   lockedDigit: number | null;
@@ -48,6 +77,7 @@ export interface GameStore {
   showTimer: boolean;
   soundEnabled: boolean;
   hapticsEnabled: boolean;
+  pureMode: boolean;
   elapsedSeconds: number;
   isSolved: boolean;
   isGenerating: boolean;
@@ -63,6 +93,14 @@ export interface GameStore {
   startNewGame: (difficulty: Difficulty) => Promise<void>;
   selectCell: (cell: number | null) => void;
   toggleNoteMode: () => void;
+  toggleTheoryMode: () => void;
+  clearTheoryLayer: () => void;
+  commitTheoryToReal: () => void;
+  requestHint: () => void;
+  advanceHintTier: () => void;
+  applyHint: () => void;
+  clearHint: () => void;
+  dismissCompletionNotice: () => void;
   setLockedDigit: (digit: number | null) => void;
   inputDigit: (digit: number, options?: { forceNote?: boolean; targetCell?: number }) => void;
   clearCell: (targetCell?: number) => void;
@@ -101,6 +139,91 @@ function buildInitialStarter() {
       notes: new Uint16Array(CELL_COUNT),
     };
   }
+}
+
+function computeLogicHintForGrid(grid: Grid, solution: Grid, tier: HintTier): ActiveHintState {
+  const wrongCells: number[] = [];
+  for (let i = 0; i < CELL_COUNT; i++) {
+    const gVal = grid[i] ?? 0;
+    const sVal = solution[i] ?? 0;
+    if (gVal !== 0 && sVal !== 0 && gVal !== sVal) {
+      wrongCells.push(i);
+    }
+  }
+  if (wrongCells.length > 0) {
+    return { kind: 'error', conflictCells: wrongCells };
+  }
+
+  // Basit naked single / hidden single / aday taramasi
+  const candidates = new Uint16Array(CELL_COUNT);
+  for (let cell = 0; cell < CELL_COUNT; cell++) {
+    if ((grid[cell] ?? 0) !== 0) continue;
+    let mask = 0b1111111110;
+    const r = Math.floor(cell / 9);
+    const c = cell % 9;
+    const br = Math.floor(r / 3) * 3;
+    const bc = Math.floor(c / 3) * 3;
+    for (let i = 0; i < 9; i++) {
+      const rv = grid[r * 9 + i] ?? 0;
+      const cv = grid[i * 9 + c] ?? 0;
+      if (rv >= 1 && rv <= 9) mask &= ~(1 << rv);
+      if (cv >= 1 && cv <= 9) mask &= ~(1 << cv);
+    }
+    for (let dr = 0; dr < 3; dr++) {
+      for (let dc = 0; dc < 3; dc++) {
+        const bv = grid[(br + dr) * 9 + (bc + dc)] ?? 0;
+        if (bv >= 1 && bv <= 9) mask &= ~(1 << bv);
+      }
+    }
+    candidates[cell] = mask;
+  }
+
+  for (let cell = 0; cell < CELL_COUNT; cell++) {
+    if ((grid[cell] ?? 0) !== 0) continue;
+    const mask = candidates[cell] ?? 0;
+    let cnt = 0;
+    let soleDigit = 0;
+    for (let d = 1; d <= 9; d++) {
+      if (((mask >> d) & 1) !== 0) {
+        cnt += 1;
+        soleDigit = d;
+      }
+    }
+    if (cnt === 1 && soleDigit !== 0) {
+      const r = Math.floor(cell / 9);
+      const region: number[] = [];
+      for (let col = 0; col < 9; col++) region.push(r * 9 + col);
+      return {
+        kind: 'technique',
+        tier,
+        technique: 'nakedSingle',
+        regionCells: region,
+        evidenceCells: tier >= 3 ? [cell] : [],
+        placement: { cell, value: soleDigit },
+        eliminations: [],
+      };
+    }
+  }
+
+  // Cozumden siradaki ilk bos hucreyi goster
+  for (let cell = 0; cell < CELL_COUNT; cell++) {
+    if ((grid[cell] ?? 0) === 0 && (solution[cell] ?? 0) !== 0) {
+      const r = Math.floor(cell / 9);
+      const region: number[] = [];
+      for (let col = 0; col < 9; col++) region.push(r * 9 + col);
+      return {
+        kind: 'technique',
+        tier,
+        technique: 'hiddenSingle',
+        regionCells: region,
+        evidenceCells: tier >= 3 ? [cell] : [],
+        placement: { cell, value: solution[cell]! },
+        eliminations: [],
+      };
+    }
+  }
+
+  return null;
 }
 
 const starter = buildInitialStarter();
@@ -150,6 +273,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
   history: starter.history,
   grid: starter.grid,
   notes: starter.notes,
+  theoryMode: false,
+  theoryGrid: createEmptyGrid(),
+  activeHint: null,
+  completionNotice: null,
   selectedCell: 40,
   noteMode: false,
   lockedDigit: null,
@@ -159,6 +286,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   showTimer: initialPrefs.showTimer,
   soundEnabled: initialPrefs.soundEnabled,
   hapticsEnabled: initialPrefs.hapticsEnabled,
+  pureMode: initialPrefs.pureMode,
   elapsedSeconds: 0,
   isSolved: false,
   isGenerating: false,
@@ -189,6 +317,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
             ? idbHistory
             : localSnap.history;
         const derived = deriveBoardFromHistory(puzzle, history);
+        const solved = isGridSolved(derived.grid);
 
         set({
           seed: localSnap.seed,
@@ -199,7 +328,12 @@ export const useGameStore = create<GameStore>((set, get) => ({
           history,
           grid: derived.grid,
           notes: derived.notes,
+          theoryMode: false,
+          theoryGrid: createEmptyGrid(),
+          activeHint: null,
+          completionNotice: null,
           elapsedSeconds: localSnap.elapsedSeconds ?? 0,
+          isSolved: solved,
           hydrated: true,
         });
         return;
@@ -217,6 +351,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
       isGenerating: true,
       activeOverlay: 'none',
       lockedDigit: null,
+      activeHint: null,
+      completionNotice: null,
+      theoryMode: false,
+      theoryGrid: createEmptyGrid(),
       waveDelays: {},
       nineGlowCells: [],
     });
@@ -258,6 +396,121 @@ export const useGameStore = create<GameStore>((set, get) => ({
     set((s) => ({ noteMode: !s.noteMode }));
   },
 
+  toggleTheoryMode: () => {
+    soundEngine.unlock();
+    set((s) => ({
+      theoryMode: !s.theoryMode,
+      activeHint: null,
+      completionNotice: null,
+    }));
+  },
+
+  clearTheoryLayer: () => {
+    set({ theoryGrid: createEmptyGrid(), completionNotice: null });
+  },
+
+  commitTheoryToReal: () => {
+    const state = get();
+    const conflict = evaluateTheoryConflicts(state.grid, state.theoryGrid);
+    if (conflict.hasConflict) return;
+
+    const nextHistory = state.history.slice();
+    let changed = false;
+
+    for (let cell = 0; cell < CELL_COUNT; cell++) {
+      const tVal = state.theoryGrid[cell] ?? 0;
+      if (tVal === 0) continue;
+      if ((state.initialPuzzle[cell] ?? 0) !== 0) continue;
+      const curVal = state.grid[cell] ?? 0;
+      if (curVal !== tVal) {
+        nextHistory.push({
+          t: Date.now(),
+          type: 'setValue',
+          cell,
+          from: curVal,
+          to: tVal,
+        });
+        changed = true;
+      }
+    }
+
+    if (!changed) {
+      set({ theoryMode: false, theoryGrid: createEmptyGrid() });
+      return;
+    }
+
+    const derived = deriveBoardFromHistory(state.initialPuzzle, nextHistory);
+    const solved = isGridSolved(derived.grid);
+    soundEngine.playChord([1, 3, 5, 8]);
+    hapticsEngine.onUnitComplete();
+
+    set({
+      history: nextHistory,
+      grid: derived.grid,
+      notes: derived.notes,
+      theoryMode: false,
+      theoryGrid: createEmptyGrid(),
+      isSolved: solved,
+      completionNotice: solved
+        ? null
+        : state.pureMode &&
+            Array.from(derived.grid).every((v) => v !== 0)
+          ? 'Tahta dolu ama bazı rakamlar uyuşmuyor; dikişleri kontrol et.'
+          : null,
+    });
+    persistSnapshot({ ...get(), history: nextHistory });
+  },
+
+  requestHint: () => {
+    soundEngine.unlock();
+    const state = get();
+    const hint = computeLogicHintForGrid(state.grid, state.solution, 1);
+    set({ activeHint: hint, theoryMode: false });
+  },
+
+  advanceHintTier: () => {
+    const state = get();
+    if (!state.activeHint || state.activeHint.kind !== 'technique') return;
+    const nextTier = Math.min(3, state.activeHint.tier + 1) as HintTier;
+    const updated = computeLogicHintForGrid(state.grid, state.solution, nextTier);
+    set({ activeHint: updated });
+  },
+
+  applyHint: () => {
+    const state = get();
+    if (!state.activeHint || state.activeHint.kind !== 'technique') return;
+
+    const hint = state.activeHint;
+    if (hint.placement) {
+      set({ activeHint: null });
+      get().inputDigit(hint.placement.value, {
+        forceNote: false,
+        targetCell: hint.placement.cell,
+      });
+      return;
+    }
+
+    if (hint.eliminations.length > 0) {
+      const nextNotes = new Uint16Array(state.notes);
+      for (const elim of hint.eliminations) {
+        let m = nextNotes[elim.cell] ?? 0;
+        for (const d of elim.values) {
+          m = clearCandidate(m, d);
+        }
+        nextNotes[elim.cell] = m;
+      }
+      set({ notes: nextNotes, activeHint: null });
+    }
+  },
+
+  clearHint: () => {
+    set({ activeHint: null });
+  },
+
+  dismissCompletionNotice: () => {
+    set({ completionNotice: null });
+  },
+
   setLockedDigit: (digit) => {
     soundEngine.unlock();
     set({ lockedDigit: digit });
@@ -270,6 +523,23 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const cell = options?.targetCell ?? state.selectedCell;
     if (cell === null || cell < 0 || cell >= CELL_COUNT) return;
     if ((state.initialPuzzle[cell] ?? 0) !== 0) return;
+
+    // Teori Modu aktifse ayri hayalet murekkep katmanina yaz
+    if (state.theoryMode && !options?.forceNote) {
+      if ((state.grid[cell] ?? 0) !== 0) return;
+      const nextTheory = cloneGrid(state.theoryGrid);
+      const curT = nextTheory[cell] ?? 0;
+      nextTheory[cell] = curT === digit ? 0 : digit;
+      soundEngine.playDigit(digit);
+      hapticsEngine.onDigit();
+      set({
+        theoryGrid: nextTheory,
+        poppedCell: cell,
+        popSeq: state.popSeq + 1,
+        completionNotice: null,
+      });
+      return;
+    }
 
     const useNote = options?.forceNote ?? state.noteMode;
     const nextHistory = state.history.slice();
@@ -318,8 +588,11 @@ export const useGameStore = create<GameStore>((set, get) => ({
         ? computeCompletionWave(prevGrid, derived.grid, cell)
         : { delaysMs: {}, nineCompleteCells: [], completedUnitCount: 0, chordNotes: [] };
 
-    const conflicts = findConflictingCells(derived.grid);
-    const hasNewConflict = nextVal !== 0 && conflicts.includes(cell);
+    const unitConflicts = findConflictingCells(derived.grid);
+    const expectedDigit = state.solution[cell] ?? 0;
+    const isWrongDigit = nextVal !== 0 && expectedDigit !== 0 && nextVal !== expectedDigit;
+    const hasNewConflict =
+      nextVal !== 0 && (unitConflicts.includes(cell) || (!state.pureMode && isWrongDigit));
 
     if (hasNewConflict) {
       soundEngine.playErrorThud();
@@ -339,10 +612,19 @@ export const useGameStore = create<GameStore>((set, get) => ({
       soundEngine.playChord(wave.chordNotes);
     }
 
+    const allFilled = Array.from(derived.grid).every((v) => v !== 0);
+    const solved = isGridSolved(derived.grid);
+    const notice =
+      allFilled && !solved
+        ? 'Tahta tamamlandı ama bazı hücreler doğru değil; çatlak veya dikişleri kontrol et.'
+        : null;
+
     set({
       history: nextHistory,
       grid: derived.grid,
       notes: derived.notes,
+      isSolved: solved,
+      completionNotice: notice,
       poppedCell: nextVal !== 0 ? cell : null,
       popSeq: nextVal !== 0 ? state.popSeq + 1 : state.popSeq,
       waveDelays: wave.delaysMs,
@@ -359,6 +641,14 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const cell = targetCell ?? state.selectedCell;
     if (cell === null || cell < 0 || cell >= CELL_COUNT) return;
     if ((state.initialPuzzle[cell] ?? 0) !== 0) return;
+
+    if (state.theoryMode && (state.theoryGrid[cell] ?? 0) !== 0) {
+      const nextTheory = cloneGrid(state.theoryGrid);
+      nextTheory[cell] = 0;
+      hapticsEngine.onDigit();
+      set({ theoryGrid: nextTheory, completionNotice: null });
+      return;
+    }
 
     const currentVal = state.grid[cell] ?? 0;
     const currentMask = state.notes[cell] ?? 0;
@@ -394,6 +684,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
       history: nextHistory,
       grid: derived.grid,
       notes: derived.notes,
+      isSolved: isGridSolved(derived.grid),
+      completionNotice: null,
     });
     persistSnapshot({ ...get(), history: nextHistory });
   },
@@ -422,6 +714,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
       grid: derived.grid,
       notes: derived.notes,
       selectedCell: last.cell,
+      isSolved: isGridSolved(derived.grid),
+      completionNotice: null,
     });
     persistSnapshot({ ...get(), history: nextHistory });
   },
@@ -437,6 +731,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       showTimer: patch.showTimer ?? get().showTimer,
       soundEnabled: patch.soundEnabled ?? get().soundEnabled,
       hapticsEnabled: patch.hapticsEnabled ?? get().hapticsEnabled,
+      pureMode: patch.pureMode ?? get().pureMode,
     };
     soundEngine.setEnabled(nextPrefs.soundEnabled);
     hapticsEngine.setEnabled(nextPrefs.hapticsEnabled);
@@ -446,7 +741,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
   tickSecond: () => {
     const s = get();
-    if (s.activeOverlay !== 'none' || s.isGenerating) return;
+    if (s.activeOverlay !== 'none' || s.isGenerating || s.isSolved) return;
     const elapsedSeconds = s.elapsedSeconds + 1;
     set({ elapsedSeconds });
     if (elapsedSeconds % 10 === 0) {
