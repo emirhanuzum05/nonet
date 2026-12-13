@@ -6,19 +6,13 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
-  pages: write
-  id-token: write
-
-concurrency:
-  group: pages
-  cancel-in-progress: false
+  contents: write
 
 jobs:
-  build:
+  build-and-deploy:
     runs-on: ubuntu-latest
     steps:
-      - name: Depoyu çek
+      - name: Depoyu cek
         uses: actions/checkout@v4
 
       - name: Node.js kur
@@ -27,30 +21,22 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Bağımlılıkları yükle
+      - name: Bagimliliklari yukle
         run: npm ci
 
-      - name: Testleri çalıştır
+      - name: Testleri calistir
         run: npm test
 
-      - name: Üretim derlemesi al
+      - name: Uretim derlemesi al
         run: npm run build
 
-      - name: Pages yapılandır
-        uses: actions/configure-pages@v5
-
-      - name: Pages artefaktını yükle
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: dist
-
-  deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    runs-on: ubuntu-latest
-    needs: build
-    steps:
-      - name: GitHub Pages'e yayınla
-        id: deployment
-        uses: actions/deploy-pages@v4
+      - name: gh-pages dalina yayinla
+        run: |
+          cd dist
+          touch .nojekyll
+          git init
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "deploy: NONET build"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" HEAD:gh-pages
