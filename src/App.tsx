@@ -65,6 +65,7 @@ export function App() {
   const hydrate = useGameStore((s) => s.hydrate);
   const startNewGame = useGameStore((s) => s.startNewGame);
   const startDailyGame = useGameStore((s) => s.startDailyGame);
+  const startSeedGame = useGameStore((s) => s.startSeedGame);
   const toggleNoteMode = useGameStore((s) => s.toggleNoteMode);
   const toggleTheoryMode = useGameStore((s) => s.toggleTheoryMode);
   const requestHint = useGameStore((s) => s.requestHint);
@@ -90,8 +91,16 @@ export function App() {
   }, [theme]);
 
   useEffect(() => {
-    void hydrate();
-  }, [hydrate]);
+    void hydrate().then(() => {
+      const hash = window.location.hash;
+      if (hash && hash.startsWith('#p=')) {
+        const rawSeed = decodeURIComponent(hash.slice(3)).trim();
+        if (rawSeed) {
+          startSeedGame(rawSeed);
+        }
+      }
+    });
+  }, [hydrate, startSeedGame]);
 
   useEffect(() => {
     const id = window.setInterval(() => {

@@ -120,6 +120,7 @@ export interface GameStore {
   hydrate: () => Promise<void>;
   startNewGame: (difficulty: Difficulty, options?: { lanternMode?: boolean }) => Promise<void>;
   startDailyGame: () => void;
+  startSeedGame: (seed: string, difficulty?: Difficulty) => void;
   selectCell: (cell: number | null) => void;
   toggleNoteMode: () => void;
   toggleTheoryMode: () => void;
@@ -509,6 +510,45 @@ export const useGameStore = create<GameStore>((set, get) => ({
       seed: gen.seed,
       isDaily: true,
       dailyDateKey: dateKey,
+      targetDifficulty: gen.targetDifficulty,
+      difficulty: gen.difficulty,
+      rawPuzzle: gen.puzzle,
+      initialPuzzle: gen.puzzle,
+      solution: gen.solution,
+      lantern: INITIAL_LANTERN,
+      history,
+      grid: derived.grid,
+      notes: derived.notes,
+      selectedCell: firstEmpty >= 0 ? firstEmpty : 0,
+      noteMode: false,
+      lockedDigit: null,
+      activeOverlay: 'none',
+      activeHint: null,
+      completionNotice: null,
+      theoryMode: false,
+      theoryGrid: createEmptyGrid(),
+      elapsedSeconds: 0,
+      isSolved: false,
+      finaleDismissed: false,
+      finaleActiveCell: null,
+      waveDelays: {},
+      nineGlowCells: [],
+    });
+    persistSnapshot(get());
+  },
+
+  startSeedGame: (seed, difficulty = 'medium') => {
+    const cleanSeed = seed.trim();
+    if (!cleanSeed) return;
+    const gen = generatePuzzle(cleanSeed, difficulty);
+    const history: HistoryEvent[] = [];
+    const derived = deriveBoardFromHistory(gen.puzzle, history);
+    const firstEmpty = Array.from(gen.puzzle).findIndex((v) => v === 0);
+
+    set({
+      seed: gen.seed,
+      isDaily: cleanSeed.includes('|'),
+      dailyDateKey: cleanSeed.includes('|') ? cleanSeed.split('|')[1] ?? null : null,
       targetDifficulty: gen.targetDifficulty,
       difficulty: gen.difficulty,
       rawPuzzle: gen.puzzle,
