@@ -3,6 +3,7 @@
 @theme {
   --color-bg: var(--nonet-bg);
   --color-surface: var(--nonet-surface);
+  --color-surface-elevated: var(--nonet-surface-elevated);
   --color-border: var(--nonet-border);
   --color-given: var(--nonet-given);
   --color-user: var(--nonet-user);
@@ -13,12 +14,125 @@
 :root,
 [data-theme="midnight"] {
   --nonet-bg: #000000;
-  --nonet-surface: #0c1018;
-  --nonet-border: #20293a;
+  --nonet-surface: #0b0f17;
+  --nonet-surface-elevated: #131a29;
+  --nonet-border: #202a3d;
   --nonet-given: #f4f6ff;
   --nonet-user: #8fb4ff;
   --nonet-accent: #b79cff;
   --nonet-muted: #98a2b3;
+  --nonet-font-display: "Manrope", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --nonet-font-user: "Manrope", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --nonet-texture-opacity: 0;
+}
+
+[data-theme="paper"] {
+  --nonet-bg: #efe8d8;
+  --nonet-surface: #e5dcc6;
+  --nonet-surface-elevated: #dacfaf;
+  --nonet-border: #c5b899;
+  --nonet-given: #2b2a28;
+  --nonet-user: #1f4e8c;
+  --nonet-accent: #b3362b;
+  --nonet-muted: #5c574d;
+  --nonet-font-display: "Fraunces", Georgia, serif;
+  --nonet-font-user: "Patrick Hand", "Comic Sans MS", cursive, sans-serif;
+  --nonet-texture-opacity: 0.28;
+}
+
+[data-theme="circuit"] {
+  --nonet-bg: #06140f;
+  --nonet-surface: #0c2119;
+  --nonet-surface-elevated: #122e23;
+  --nonet-border: #1d4636;
+  --nonet-given: #e8f5ec;
+  --nonet-user: #ffb547;
+  --nonet-accent: #3df2a6;
+  --nonet-muted: #88b59f;
+  --nonet-font-display: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --nonet-font-user: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --nonet-texture-opacity: 0;
+}
+
+@keyframes nonet-cell-pop {
+  0% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.25);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes nonet-wave-pulse {
+  0% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  45% {
+    transform: scale(1.12);
+    opacity: 0.72;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes nonet-nine-glow {
+  0% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  40% {
+    transform: scale(1.18);
+    opacity: 0.75;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes nonet-circuit-trace {
+  0% {
+    transform: scale(1);
+    opacity: 0.65;
+  }
+  50% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 0.85;
+  }
+}
+
+.anim-cell-pop {
+  animation: nonet-cell-pop 140ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.anim-wave-pulse {
+  animation: nonet-wave-pulse 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.anim-nine-glow {
+  animation: nonet-nine-glow 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+[data-theme="circuit"] .anim-wave-pulse {
+  animation: nonet-circuit-trace 340ms ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .anim-cell-pop,
+  .anim-wave-pulse,
+  .anim-nine-glow {
+    animation: none !important;
+  }
 }
 
 html,
@@ -33,7 +147,8 @@ body,
   user-select: none;
   -webkit-user-select: none;
   -webkit-tap-highlight-color: transparent;
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: var(--nonet-font-display);
+  transition: background-color 220ms ease, color 220ms ease;
 }
 
 body {

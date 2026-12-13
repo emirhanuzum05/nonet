@@ -2,6 +2,8 @@ import { SCHEMA_VERSION, STORAGE_PREFIX } from '../shared/config';
 import type { Difficulty } from '../engine';
 import type { HistoryEvent } from '../game/history';
 
+export type ThemeId = 'midnight' | 'paper' | 'circuit';
+
 const META_KEY = `${STORAGE_PREFIX}meta`;
 const ACTIVE_GAME_KEY = `${STORAGE_PREFIX}active_game`;
 const PREFS_KEY = `${STORAGE_PREFIX}prefs`;
@@ -23,13 +25,19 @@ export interface PersistedGameSnapshot {
 }
 
 export interface PersistedPrefs {
+  readonly theme: ThemeId;
   readonly leftHanded: boolean;
   readonly showTimer: boolean;
+  readonly soundEnabled: boolean;
+  readonly hapticsEnabled: boolean;
 }
 
 export const DEFAULT_PREFS: PersistedPrefs = {
+  theme: 'midnight',
   leftHanded: false,
   showTimer: false,
+  soundEnabled: true,
+  hapticsEnabled: true,
 };
 
 export function saveMeta(): void {
@@ -91,9 +99,17 @@ export function loadPrefsLocal(): PersistedPrefs {
     const raw = window.localStorage.getItem(PREFS_KEY);
     if (!raw) return DEFAULT_PREFS;
     const parsed = JSON.parse(raw) as Partial<PersistedPrefs>;
+    const validTheme: ThemeId =
+      parsed.theme === 'paper' || parsed.theme === 'circuit' || parsed.theme === 'midnight'
+        ? parsed.theme
+        : DEFAULT_PREFS.theme;
     return {
+      theme: validTheme,
       leftHanded: Boolean(parsed.leftHanded),
       showTimer: Boolean(parsed.showTimer),
+      soundEnabled: parsed.soundEnabled !== undefined ? Boolean(parsed.soundEnabled) : true,
+      hapticsEnabled:
+        parsed.hapticsEnabled !== undefined ? Boolean(parsed.hapticsEnabled) : true,
     };
   } catch {
     return DEFAULT_PREFS;

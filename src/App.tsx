@@ -6,13 +6,25 @@ import { useInstallPrompt } from './pwa/install';
 import { APP_NAME, APP_VERSION } from './shared/config';
 import { useGameStore } from './game/store';
 import type { Difficulty } from './engine';
+import type { ThemeId } from './storage/local';
 
-const DIFFICULTY_LABELS: Record<Difficulty, string> = {
-  easy: 'Kolay',
-  medium: 'Orta',
-  hard: 'Zor',
-  expert: 'Uzman',
+const DIFFICULTY_META: Record<Difficulty, { label: string; tag: string }> = {
+  easy: { label: 'Kolay', tag: 'Akıcı başlangıç' },
+  medium: { label: 'Orta', tag: 'Kesişim & ikililer' },
+  hard: { label: 'Zor', tag: 'Derin eleme' },
+  expert: { label: 'Ölümcül', tag: 'Dehşet seviye · X-Wing' },
 };
+
+const THEME_OPTIONS: ReadonlyArray<{
+  id: ThemeId;
+  label: string;
+  swatch: string;
+  metaThemeColor: string;
+}> = [
+  { id: 'midnight', label: 'Midnight Glass', swatch: '#B79CFF', metaThemeColor: '#000000' },
+  { id: 'paper', label: 'Warm Paper', swatch: '#B3362B', metaThemeColor: '#EFE8D8' },
+  { id: 'circuit', label: 'Volt Circuit', swatch: '#3DF2A6', metaThemeColor: '#06140F' },
+];
 
 function formatClock(totalSeconds: number): string {
   const mins = Math.floor(totalSeconds / 60);
@@ -27,8 +39,11 @@ export function App() {
   const noteMode = useGameStore((s) => s.noteMode);
   const lockedDigit = useGameStore((s) => s.lockedDigit);
   const activeOverlay = useGameStore((s) => s.activeOverlay);
+  const theme = useGameStore((s) => s.theme);
   const leftHanded = useGameStore((s) => s.leftHanded);
   const showTimer = useGameStore((s) => s.showTimer);
+  const soundEnabled = useGameStore((s) => s.soundEnabled);
+  const hapticsEnabled = useGameStore((s) => s.hapticsEnabled);
   const elapsedSeconds = useGameStore((s) => s.elapsedSeconds);
   const isGenerating = useGameStore((s) => s.isGenerating);
   const historyLength = useGameStore((s) => s.history.length);
@@ -44,6 +59,15 @@ export function App() {
   const persistNow = useGameStore((s) => s.persistNow);
 
   const { canInstall, promptInstall, dismiss } = useInstallPrompt();
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    const opt = THEME_OPTIONS.find((t) => t.id === theme) ?? THEME_OPTIONS[0]!;
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', opt.metaThemeColor);
+    }
+  }, [theme]);
 
   useEffect(() => {
     void hydrate();
@@ -115,18 +139,18 @@ export function App() {
   const orderedTools = leftHanded ? [...toolButtons].reverse() : toolButtons;
 
   return (
-    <main className="mx-auto flex h-full max-w-md flex-col justify-between px-2 py-2">
-      <header className="flex items-center justify-between gap-2 px-1">
+    <main className="mx-auto flex h-full max-w-md flex-col justify-between px-2.5 py-2.5">
+      <header className="flex items-center justify-between gap-2 rounded-2xl border border-border/80 bg-surface/80 px-3 py-2">
         <div className="flex items-center gap-2">
-          <span className="text-sm font-semibold tracking-[0.2em] text-given">
+          <span className="text-sm font-semibold tracking-[0.22em] text-given">
             {APP_NAME}
           </span>
           <button
             type="button"
             onClick={() => setOverlay('difficulty')}
-            className="rounded-lg border border-border bg-surface px-2.5 py-1 text-xs font-medium text-accent active:scale-95"
+            className="rounded-xl border border-accent/40 bg-accent/15 px-2.5 py-1 text-xs font-semibold text-accent transition-transform active:scale-95"
           >
-            {DIFFICULTY_LABELS[difficulty]}
+            {DIFFICULTY_META[difficulty].label}
           </button>
         </div>
 
@@ -138,9 +162,9 @@ export function App() {
             type="button"
             aria-label="Ayarlar"
             onClick={() => setOverlay('prefs')}
-            className="rounded-lg border border-border bg-surface px-2.5 py-1 text-xs text-muted active:scale-95"
+            className="rounded-xl border border-border bg-surface-elevated px-2.5 py-1 text-xs font-medium text-given transition-transform active:scale-95"
           >
-            Ayar
+            Tema &amp; Ayar
           </button>
           <span className="text-[11px] text-muted">v{APP_VERSION}</span>
         </div>
@@ -148,10 +172,12 @@ export function App() {
 
       <section className="flex flex-col items-center justify-center gap-1.5">
         {isGenerating && (
-          <span className="text-xs text-accent">Yeni bulmaca hazırlanıyor...</span>
+          <span className="rounded-full border border-accent/35 bg-surface px-3 py-0.5 text-xs text-accent">
+            Yeni bulmaca üretiliyor...
+          </span>
         )}
         {lockedDigit !== null && (
-          <div className="flex items-center gap-2 rounded-full border border-accent/40 bg-surface px-3 py-0.5 text-xs text-accent">
+          <div className="flex items-center gap-2 rounded-full border border-accent/45 bg-surface px-3 py-0.5 text-xs text-accent">
             <span>Hızlı mod aktif: {lockedDigit}</span>
             <button
               type="button"
@@ -165,7 +191,7 @@ export function App() {
         <Board />
       </section>
 
-      <section className="flex flex-col gap-2 px-1">
+      <section className="flex flex-col gap-2 px-0.5">
         <div className="grid grid-cols-4 gap-2">
           {orderedTools.map((tool) => {
             const isPressed = pressedTool === tool.id;
@@ -188,7 +214,7 @@ export function App() {
                 onPointerLeave={() =>
                   setPressedTool((cur) => (cur === tool.id ? null : cur))
                 }
-                className={`rounded-xl border py-2 text-xs font-medium transition-transform duration-150 ${
+                className={`rounded-xl border py-2.5 text-xs font-semibold transition-transform duration-150 ${
                   tool.disabled
                     ? 'border-border/50 bg-surface/40 text-muted/40'
                     : tool.active
@@ -234,19 +260,19 @@ export function App() {
           role="dialog"
           aria-modal="true"
           aria-label="Zorluk seçimi"
-          className="fixed inset-0 z-40 flex items-end justify-center bg-bg/80 p-3 backdrop-blur-sm"
+          className="fixed inset-0 z-40 flex items-end justify-center bg-bg/80 p-3 backdrop-blur-md"
           onClick={() => setOverlay('none')}
         >
           <div
-            className="flex w-full max-w-md flex-col gap-2 rounded-2xl border border-border bg-surface p-4"
+            className="flex w-full max-w-md flex-col gap-2.5 rounded-2xl border border-border bg-surface p-4 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
-              <span className="text-sm font-semibold text-given">Zorluk seç</span>
+              <span className="text-sm font-semibold text-given">Zorluk seviyesi</span>
               <button
                 type="button"
                 onClick={() => setOverlay('none')}
-                className="text-xs text-muted"
+                className="rounded-lg px-2 py-1 text-xs text-muted active:opacity-70"
               >
                 Kapat
               </button>
@@ -259,13 +285,14 @@ export function App() {
                   onClick={() => {
                     void startNewGame(d);
                   }}
-                  className={`rounded-xl border py-3 text-sm font-medium transition-transform active:scale-95 ${
+                  className={`flex flex-col items-start gap-0.5 rounded-xl border px-3.5 py-3 text-left transition-transform active:scale-95 ${
                     d === difficulty
                       ? 'border-accent bg-accent/20 text-accent'
                       : 'border-border bg-bg text-given'
                   }`}
                 >
-                  {DIFFICULTY_LABELS[d]}
+                  <span className="text-sm font-semibold">{DIFFICULTY_META[d].label}</span>
+                  <span className="text-[11px] text-muted">{DIFFICULTY_META[d].tag}</span>
                 </button>
               ))}
             </div>
@@ -277,41 +304,91 @@ export function App() {
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Oynanış ayarları"
-          className="fixed inset-0 z-40 flex items-end justify-center bg-bg/80 p-3 backdrop-blur-sm"
+          aria-label="Tema ve oynanış ayarları"
+          className="fixed inset-0 z-40 flex items-end justify-center bg-bg/80 p-3 backdrop-blur-md"
           onClick={() => setOverlay('none')}
         >
           <div
-            className="flex w-full max-w-md flex-col gap-3 rounded-2xl border border-border bg-surface p-4"
+            className="flex w-full max-w-md flex-col gap-3 rounded-2xl border border-border bg-surface p-4 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
-              <span className="text-sm font-semibold text-given">Oynanış</span>
+              <span className="text-sm font-semibold text-given">Tema ve his</span>
               <button
                 type="button"
                 onClick={() => setOverlay('none')}
-                className="text-xs text-muted"
+                className="rounded-lg px-2 py-1 text-xs text-muted active:opacity-70"
               >
                 Kapat
               </button>
             </div>
 
+            <div className="grid grid-cols-3 gap-2">
+              {THEME_OPTIONS.map((t) => {
+                const active = theme === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => updatePrefs({ theme: t.id })}
+                    className={`flex flex-col items-center gap-1.5 rounded-xl border px-2 py-2.5 text-center transition-transform active:scale-95 ${
+                      active
+                        ? 'border-accent bg-accent/15 text-given'
+                        : 'border-border bg-bg text-muted'
+                    }`}
+                  >
+                    <span
+                      className="h-4 w-4 rounded-full border border-border"
+                      style={{ backgroundColor: t.swatch }}
+                    />
+                    <span className="text-[11px] font-semibold leading-tight">{t.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => updatePrefs({ soundEnabled: !soundEnabled })}
+              className="flex items-center justify-between rounded-xl border border-border bg-bg px-3.5 py-2.5 text-sm"
+            >
+              <span>Web Audio notalar</span>
+              <span className="text-xs font-medium text-accent">
+                {soundEnabled ? 'Açık' : 'Kapalı'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => updatePrefs({ hapticsEnabled: !hapticsEnabled })}
+              className="flex items-center justify-between rounded-xl border border-border bg-bg px-3.5 py-2.5 text-sm"
+            >
+              <span>Titreşim</span>
+              <span className="text-xs font-medium text-accent">
+                {hapticsEnabled ? 'Açık' : 'Kapalı'}
+              </span>
+            </button>
+
             <button
               type="button"
               onClick={() => updatePrefs({ leftHanded: !leftHanded })}
-              className="flex items-center justify-between rounded-xl border border-border bg-bg px-3.5 py-3 text-sm"
+              className="flex items-center justify-between rounded-xl border border-border bg-bg px-3.5 py-2.5 text-sm"
             >
               <span>Solak ayna düzeni</span>
-              <span className="text-xs text-accent">{leftHanded ? 'Açık' : 'Kapalı'}</span>
+              <span className="text-xs font-medium text-accent">
+                {leftHanded ? 'Açık' : 'Kapalı'}
+              </span>
             </button>
 
             <button
               type="button"
               onClick={() => updatePrefs({ showTimer: !showTimer })}
-              className="flex items-center justify-between rounded-xl border border-border bg-bg px-3.5 py-3 text-sm"
+              className="flex items-center justify-between rounded-xl border border-border bg-bg px-3.5 py-2.5 text-sm"
             >
               <span>Süre göstergesi</span>
-              <span className="text-xs text-accent">{showTimer ? 'Açık' : 'Kapalı'}</span>
+              <span className="text-xs font-medium text-accent">
+                {showTimer ? 'Açık' : 'Kapalı'}
+              </span>
             </button>
           </div>
         </div>

@@ -20,13 +20,13 @@ export interface GeneratedPuzzle {
 }
 
 const MIN_CLUES_BY_DIFFICULTY: Record<Difficulty, number> = {
-  easy: 36,
+  easy: 38,
   medium: 30,
-  hard: 26,
-  expert: 24,
+  hard: 24,
+  expert: 20,
 };
 
-const MAX_ATTEMPTS_PER_PUZZLE = 24;
+const MAX_ATTEMPTS_PER_PUZZLE = 28;
 
 function countClues(grid: ArrayLike<number>): number {
   let clues = 0;
@@ -83,7 +83,7 @@ function carveSymmetricPuzzle(
     bestPuzzle = cloneGrid(work);
     bestDifficulty = logic.difficulty;
 
-    if (logic.difficulty === targetDifficulty) {
+    if (logic.difficulty === targetDifficulty && countClues(work) <= minClues + 3) {
       return { puzzle: bestPuzzle, difficulty: bestDifficulty };
     }
   }

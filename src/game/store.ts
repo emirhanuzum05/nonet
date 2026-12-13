@@ -3,17 +3,20 @@ import {
   CELL_COUNT,
   cloneGrid,
   createEmptyGrid,
+  findConflictingCells,
   generatePuzzle,
   type Difficulty,
   type Grid,
 } from '../engine';
 import type { CandidateBoard } from '../engine/techniques';
 import {
+  DEFAULT_PREFS,
   loadActiveGameLocal,
   loadPrefsLocal,
   saveActiveGameLocal,
   savePrefsLocal,
   type PersistedPrefs,
+  type ThemeId,
 } from '../storage/local';
 import { loadHistoryFromIdb, saveHistoryToIdb } from '../storage/idb';
 import {
@@ -23,6 +26,7 @@ import {
   type HistoryEvent,
 } from './history';
 import { puzzlePool } from './puzzlePool';
+import { computeCompletionWave, hapticsEngine, soundEngine } from '../juice';
 
 export type ActiveOverlay = 'none' | 'difficulty' | 'prefs';
 
@@ -39,12 +43,21 @@ export interface GameStore {
   noteMode: boolean;
   lockedDigit: number | null;
   activeOverlay: ActiveOverlay;
+  theme: ThemeId;
   leftHanded: boolean;
   showTimer: boolean;
+  soundEnabled: boolean;
+  hapticsEnabled: boolean;
   elapsedSeconds: number;
   isSolved: boolean;
   isGenerating: boolean;
   hydrated: boolean;
+  poppedCell: number | null;
+  popSeq: number;
+  waveDelays: Record<number, number>;
+  waveSeq: number;
+  nineGlowCells: number[];
+  nineGlowSeq: number;
 
   hydrate: () => Promise<void>;
   startNewGame: (difficulty: Difficulty) => Promise<void>;
@@ -95,9 +108,12 @@ const initialPrefs = (() => {
   try {
     return loadPrefsLocal();
   } catch {
-    return { leftHanded: false, showTimer: false };
+    return DEFAULT_PREFS;
   }
 })();
+
+soundEngine.setEnabled(initialPrefs.soundEnabled);
+hapticsEngine.setEnabled(initialPrefs.hapticsEnabled);
 
 function persistSnapshot(state: {
   seed: string;
@@ -138,12 +154,21 @@ export const useGameStore = create<GameStore>((set, get) => ({
   noteMode: false,
   lockedDigit: null,
   activeOverlay: 'none',
+  theme: initialPrefs.theme,
   leftHanded: initialPrefs.leftHanded,
   showTimer: initialPrefs.showTimer,
+  soundEnabled: initialPrefs.soundEnabled,
+  hapticsEnabled: initialPrefs.hapticsEnabled,
   elapsedSeconds: 0,
   isSolved: false,
   isGenerating: false,
   hydrated: false,
+  poppedCell: null,
+  popSeq: 0,
+  waveDelays: {},
+  waveSeq: 0,
+  nineGlowCells: [],
+  nineGlowSeq: 0,
 
   hydrate: async () => {
     try {
@@ -188,7 +213,13 @@ export const useGameStore = create<GameStore>((set, get) => ({
   },
 
   startNewGame: async (difficulty) => {
-    set({ isGenerating: true, activeOverlay: 'none', lockedDigit: null });
+    set({
+      isGenerating: true,
+      activeOverlay: 'none',
+      lockedDigit: null,
+      waveDelays: {},
+      nineGlowCells: [],
+    });
     try {
       const next = await puzzlePool.acquire(difficulty);
       const history: HistoryEvent[] = [];
@@ -223,15 +254,18 @@ export const useGameStore = create<GameStore>((set, get) => ({
   },
 
   toggleNoteMode: () => {
+    soundEngine.unlock();
     set((s) => ({ noteMode: !s.noteMode }));
   },
 
   setLockedDigit: (digit) => {
+    soundEngine.unlock();
     set({ lockedDigit: digit });
   },
 
   inputDigit: (digit, options) => {
     if (digit < 1 || digit > 9) return;
+    soundEngine.unlock();
     const state = get();
     const cell = options?.targetCell ?? state.selectedCell;
     if (cell === null || cell < 0 || cell >= CELL_COUNT) return;
@@ -251,29 +285,76 @@ export const useGameStore = create<GameStore>((set, get) => ({
         from: prevMask,
         to: nextMask,
       });
-    } else {
-      const currentVal = state.grid[cell] ?? 0;
-      const nextVal = currentVal === digit ? 0 : digit;
-      if (currentVal === nextVal) return;
-      nextHistory.push({
-        t: Date.now(),
-        type: nextVal === 0 ? 'clearValue' : 'setValue',
-        cell,
-        from: currentVal,
-        to: nextVal,
+      const derived = deriveBoardFromHistory(state.initialPuzzle, nextHistory);
+      soundEngine.playDigit(digit);
+      hapticsEngine.onDigit();
+      set({
+        history: nextHistory,
+        grid: derived.grid,
+        notes: derived.notes,
+        poppedCell: cell,
+        popSeq: state.popSeq + 1,
       });
+      persistSnapshot({ ...get(), history: nextHistory });
+      return;
     }
 
+    const currentVal = state.grid[cell] ?? 0;
+    const nextVal = currentVal === digit ? 0 : digit;
+    if (currentVal === nextVal) return;
+
+    nextHistory.push({
+      t: Date.now(),
+      type: nextVal === 0 ? 'clearValue' : 'setValue',
+      cell,
+      from: currentVal,
+      to: nextVal,
+    });
+
+    const prevGrid = state.grid;
     const derived = deriveBoardFromHistory(state.initialPuzzle, nextHistory);
+    const wave =
+      nextVal !== 0
+        ? computeCompletionWave(prevGrid, derived.grid, cell)
+        : { delaysMs: {}, nineCompleteCells: [], completedUnitCount: 0, chordNotes: [] };
+
+    const conflicts = findConflictingCells(derived.grid);
+    const hasNewConflict = nextVal !== 0 && conflicts.includes(cell);
+
+    if (hasNewConflict) {
+      soundEngine.playErrorThud();
+      hapticsEngine.onError();
+    } else if (nextVal !== 0) {
+      soundEngine.playDigit(nextVal);
+      hapticsEngine.onDigit();
+    }
+
+    if (wave.completedUnitCount > 0) {
+      hapticsEngine.onUnitComplete();
+    }
+    if (wave.nineCompleteCells.length > 0) {
+      hapticsEngine.onNineComplete();
+    }
+    if (wave.chordNotes.length > 0) {
+      soundEngine.playChord(wave.chordNotes);
+    }
+
     set({
       history: nextHistory,
       grid: derived.grid,
       notes: derived.notes,
+      poppedCell: nextVal !== 0 ? cell : null,
+      popSeq: nextVal !== 0 ? state.popSeq + 1 : state.popSeq,
+      waveDelays: wave.delaysMs,
+      waveSeq: wave.completedUnitCount > 0 ? state.waveSeq + 1 : state.waveSeq,
+      nineGlowCells: wave.nineCompleteCells,
+      nineGlowSeq: wave.nineCompleteCells.length > 0 ? state.nineGlowSeq + 1 : state.nineGlowSeq,
     });
     persistSnapshot({ ...get(), history: nextHistory });
   },
 
   clearCell: (targetCell) => {
+    soundEngine.unlock();
     const state = get();
     const cell = targetCell ?? state.selectedCell;
     if (cell === null || cell < 0 || cell >= CELL_COUNT) return;
@@ -308,6 +389,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
     if (!changed) return;
     const derived = deriveBoardFromHistory(state.initialPuzzle, nextHistory);
+    hapticsEngine.onDigit();
     set({
       history: nextHistory,
       grid: derived.grid,
@@ -317,6 +399,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   },
 
   undo: () => {
+    soundEngine.unlock();
     const state = get();
     const last = findLastUndoableEvent(state.history);
     if (!last) return;
@@ -333,6 +416,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     ];
 
     const derived = deriveBoardFromHistory(state.initialPuzzle, nextHistory);
+    hapticsEngine.onDigit();
     set({
       history: nextHistory,
       grid: derived.grid,
@@ -348,9 +432,14 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
   updatePrefs: (patch) => {
     const nextPrefs: PersistedPrefs = {
+      theme: patch.theme ?? get().theme,
       leftHanded: patch.leftHanded ?? get().leftHanded,
       showTimer: patch.showTimer ?? get().showTimer,
+      soundEnabled: patch.soundEnabled ?? get().soundEnabled,
+      hapticsEnabled: patch.hapticsEnabled ?? get().hapticsEnabled,
     };
+    soundEngine.setEnabled(nextPrefs.soundEnabled);
+    hapticsEngine.setEnabled(nextPrefs.hapticsEnabled);
     savePrefsLocal(nextPrefs);
     set(nextPrefs);
   },

@@ -16,6 +16,12 @@ const BoardCell = memo(function BoardCell({ index }: BoardCellProps) {
     s.selectedCell !== null ? (s.grid[s.selectedCell] ?? 0) : 0,
   );
   const selectedCell = useGameStore((s) => s.selectedCell);
+  const isPopping = useGameStore((s) => s.poppedCell === index);
+  const popSeq = useGameStore((s) => s.popSeq);
+  const waveDelay = useGameStore((s) => s.waveDelays[index]);
+  const waveSeq = useGameStore((s) => s.waveSeq);
+  const isNineGlow = useGameStore((s) => s.nineGlowCells.includes(index));
+  const nineGlowSeq = useGameStore((s) => s.nineGlowSeq);
 
   const row = Math.floor(index / 9);
   const col = index % 9;
@@ -33,10 +39,10 @@ const BoardCell = memo(function BoardCell({ index }: BoardCellProps) {
         box);
 
   const borderClasses = [
-    col % 3 === 0 ? 'border-l-2 border-l-given/50' : 'border-l border-l-border',
-    row % 3 === 0 ? 'border-t-2 border-t-given/50' : 'border-t border-t-border',
-    col === 8 ? 'border-r-2 border-r-given/50' : '',
-    row === 8 ? 'border-b-2 border-b-given/50' : '',
+    col % 3 === 0 ? 'border-l-2 border-l-given/55' : 'border-l border-l-border',
+    row % 3 === 0 ? 'border-t-2 border-t-given/55' : 'border-t border-t-border',
+    col === 8 ? 'border-r-2 border-r-given/55' : '',
+    row === 8 ? 'border-b-2 border-b-given/55' : '',
   ].join(' ');
 
   const bgClass = isSelected
@@ -46,6 +52,21 @@ const BoardCell = memo(function BoardCell({ index }: BoardCellProps) {
       : isPeer
         ? 'bg-surface'
         : 'bg-bg';
+
+  const animClass = isNineGlow
+    ? 'anim-nine-glow'
+    : waveDelay !== undefined
+      ? 'anim-wave-pulse'
+      : isPopping
+        ? 'anim-cell-pop'
+        : '';
+
+  const animKey = `${isNineGlow ? `n${nineGlowSeq}` : ''}-${
+    waveDelay !== undefined ? `w${waveSeq}` : ''
+  }-${isPopping ? `p${popSeq}` : ''}`;
+
+  const delayStyle =
+    waveDelay !== undefined ? { animationDelay: `${waveDelay}ms` } : undefined;
 
   const label =
     value !== 0
@@ -68,11 +89,16 @@ const BoardCell = memo(function BoardCell({ index }: BoardCellProps) {
     >
       {value !== 0 ? (
         <span
-          className={
+          key={animKey}
+          style={{
+            ...delayStyle,
+            fontFamily: isGiven ? 'var(--nonet-font-display)' : 'var(--nonet-font-user)',
+          }}
+          className={`leading-none ${animClass} ${
             isGiven
-              ? 'text-lg font-bold leading-none text-given sm:text-xl'
-              : 'text-lg font-medium leading-none text-user sm:text-xl'
-          }
+              ? 'text-lg font-bold text-given sm:text-xl'
+              : 'text-lg font-semibold text-user sm:text-xl'
+          }`}
         >
           {value}
         </span>
@@ -223,30 +249,43 @@ export function Board() {
   );
 
   return (
-    <div
-      ref={boardRef}
-      role="grid"
-      aria-label="Sudoku tahtası"
-      tabIndex={0}
-      onKeyDown={handleKeyDown}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      onPointerCancel={() => {
-        clearLongPress();
-        pointerIdRef.current = null;
-        setLockedDigit(useGameStore.getState().lockedDigit);
-      }}
-      style={{
-        width: 'min(100vw - 16px, 55dvh)',
-        height: 'min(100vw - 16px, 55dvh)',
-        touchAction: 'none',
-      }}
-      className="mx-auto grid grid-cols-9 grid-rows-9 overflow-hidden rounded-xl border border-border bg-bg focus:outline-none focus:ring-2 focus:ring-accent"
-    >
-      {Array.from({ length: 81 }, (_, idx) => (
-        <BoardCell key={idx} index={idx} />
-      ))}
+    <div className="relative mx-auto flex items-center justify-center">
+      <svg
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-10 h-full w-full"
+        style={{ opacity: 'var(--nonet-texture-opacity)' }}
+      >
+        <filter id="nonet-paper-grain">
+          <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" stitchTiles="stitch" />
+        </filter>
+        <rect width="100%" height="100%" filter="url(#nonet-paper-grain)" />
+      </svg>
+
+      <div
+        ref={boardRef}
+        role="grid"
+        aria-label="Sudoku tahtası"
+        tabIndex={0}
+        onKeyDown={handleKeyDown}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={() => {
+          clearLongPress();
+          pointerIdRef.current = null;
+          setLockedDigit(useGameStore.getState().lockedDigit);
+        }}
+        style={{
+          width: 'min(100vw - 16px, 55dvh)',
+          height: 'min(100vw - 16px, 55dvh)',
+          touchAction: 'none',
+        }}
+        className="grid grid-cols-9 grid-rows-9 overflow-hidden rounded-2xl border border-border bg-bg shadow-lg focus:outline-none focus:ring-2 focus:ring-accent"
+      >
+        {Array.from({ length: 81 }, (_, idx) => (
+          <BoardCell key={idx} index={idx} />
+        ))}
+      </div>
     </div>
   );
 }
