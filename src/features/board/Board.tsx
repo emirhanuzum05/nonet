@@ -1,6 +1,7 @@
 import { memo, useCallback, useRef, useState, type PointerEvent, type KeyboardEvent } from 'react';
 import { getCellAtPointer, stepCellByKey, useGameStore } from '../../game/store';
 import { deriveStitchBoard, evaluateTheoryConflicts } from '../../game/goldenStitch';
+import { isCellLit } from '../../game/modes/lantern';
 
 interface BoardCellProps {
   readonly index: number;
@@ -16,6 +17,9 @@ const BoardCell = memo(function BoardCell({ index }: BoardCellProps) {
   const noteMask = useGameStore((s) => s.notes[index] ?? 0);
   const isSelected = useGameStore((s) => s.selectedCell === index);
   const isFinaleActive = useGameStore((s) => s.finaleActiveCell === index);
+  const isDarkLantern = useGameStore((s) =>
+    s.lantern.enabled ? !isCellLit(s.lantern.litBoxes, index) : false,
+  );
   const selectedValue = useGameStore((s) =>
     s.selectedCell !== null ? (s.grid[s.selectedCell] ?? 0) : 0,
   );
@@ -77,21 +81,23 @@ const BoardCell = memo(function BoardCell({ index }: BoardCellProps) {
     row === 8 ? 'border-b-2 border-b-given/55' : '',
   ].join(' ');
 
-  const bgClass = isFinaleActive
-    ? 'bg-accent/35'
-    : isTheoryConflict
-      ? 'bg-accent/30'
-      : hintHighlight === 'evidence'
-        ? 'bg-accent/25'
-        : hintHighlight === 'region'
-          ? 'bg-user/15'
-          : isSelected
-            ? 'bg-accent/25'
-            : isSameDigit
-              ? 'bg-user/20'
-              : isPeer
-                ? 'bg-surface'
-                : 'bg-bg';
+  const bgClass = isDarkLantern
+    ? 'bg-surface/90'
+    : isFinaleActive
+      ? 'bg-accent/35'
+      : isTheoryConflict
+        ? 'bg-accent/30'
+        : hintHighlight === 'evidence'
+          ? 'bg-accent/25'
+          : hintHighlight === 'region'
+            ? 'bg-user/15'
+            : isSelected
+              ? 'bg-accent/25'
+              : isSameDigit
+                ? 'bg-user/20'
+                : isPeer
+                  ? 'bg-surface'
+                  : 'bg-bg';
 
   const animClass = isFinaleActive
     ? 'anim-cell-pop'
@@ -110,11 +116,12 @@ const BoardCell = memo(function BoardCell({ index }: BoardCellProps) {
   const delayStyle =
     waveDelay !== undefined ? { animationDelay: `${waveDelay}ms` } : undefined;
 
-  const displayedDigit = value !== 0 ? value : theoryMode ? theoryVal : 0;
-  const isGhostTheory = value === 0 && theoryMode && theoryVal !== 0;
+  const displayedDigit = isDarkLantern ? 0 : value !== 0 ? value : theoryMode ? theoryVal : 0;
+  const isGhostTheory = !isDarkLantern && value === 0 && theoryMode && theoryVal !== 0;
 
-  const label =
-    displayedDigit !== 0
+  const label = isDarkLantern
+    ? `Satır ${row + 1}, Sütun ${col + 1}, karanlık`
+    : displayedDigit !== 0
       ? `Satır ${row + 1}, Sütun ${col + 1}, değer ${displayedDigit}${
           isGiven ? ', sabit' : isGhostTheory ? ', teori' : ''
         }`
@@ -126,7 +133,9 @@ const BoardCell = memo(function BoardCell({ index }: BoardCellProps) {
       aria-label={label}
       aria-selected={isSelected}
       data-cell={index}
-      onPointerDown={() => setPressed(true)}
+      onPointerDown={() => {
+        if (!isDarkLantern) setPressed(true);
+      }}
       onPointerUp={() => setPressed(false)}
       onPointerCancel={() => setPressed(false)}
       onPointerLeave={() => setPressed(false)}
@@ -134,7 +143,11 @@ const BoardCell = memo(function BoardCell({ index }: BoardCellProps) {
         pressed ? 'scale-95' : 'scale-100'
       }`}
     >
-      {stitchState === 'cracked' && (
+      {isDarkLantern ? (
+        <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-muted/25" />
+      ) : null}
+
+      {!isDarkLantern && stitchState === 'cracked' && (
         <svg
           viewBox="0 0 36 36"
           aria-hidden="true"
@@ -150,7 +163,7 @@ const BoardCell = memo(function BoardCell({ index }: BoardCellProps) {
         </svg>
       )}
 
-      {stitchState === 'stitched' && (
+      {!isDarkLantern && stitchState === 'stitched' && (
         <svg
           viewBox="0 0 36 36"
           aria-hidden="true"
@@ -184,7 +197,7 @@ const BoardCell = memo(function BoardCell({ index }: BoardCellProps) {
         >
           {displayedDigit}
         </span>
-      ) : noteMask !== 0 ? (
+      ) : !isDarkLantern && noteMask !== 0 ? (
         <div className="grid h-full w-full grid-cols-3 grid-rows-3 place-items-center p-0.5">
           {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((d) => {
             const active = ((noteMask >> d) & 1) === 1;
@@ -230,6 +243,8 @@ export function Board() {
       if (!el) return;
       const cell = getCellAtPointer(el.getBoundingClientRect(), e.clientX, e.clientY);
       if (cell === null) return;
+      const { lantern } = useGameStore.getState();
+      if (lantern.enabled && !isCellLit(lantern.litBoxes, cell)) return;
 
       pointerIdRef.current = e.pointerId;
       startCellRef.current = cell;
@@ -258,13 +273,14 @@ export function Board() {
       if (!el) return;
       const cell = getCellAtPointer(el.getBoundingClientRect(), e.clientX, e.clientY);
       if (cell === null) return;
+      const { lantern, lockedDigit } = useGameStore.getState();
+      if (lantern.enabled && !isCellLit(lantern.litBoxes, cell)) return;
 
       if (startCellRef.current !== null && cell !== startCellRef.current) {
         draggedRef.current = true;
         clearLongPress();
       }
 
-      const { lockedDigit } = useGameStore.getState();
       if (lockedDigit === null) {
         selectCell(cell);
       }
@@ -282,10 +298,11 @@ export function Board() {
         ? getCellAtPointer(el.getBoundingClientRect(), e.clientX, e.clientY)
         : startCellRef.current;
 
-      const { lockedDigit } = useGameStore.getState();
+      const { lockedDigit, lantern } = useGameStore.getState();
+      const allowed = cell !== null && (!lantern.enabled || isCellLit(lantern.litBoxes, cell));
       if (
         lockedDigit !== null &&
-        cell !== null &&
+        allowed &&
         !draggedRef.current &&
         !longPressTriggeredRef.current
       ) {

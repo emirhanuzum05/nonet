@@ -37,11 +37,13 @@ function formatClock(totalSeconds: number): string {
 
 export function App() {
   const [pressedTool, setPressedTool] = useState<string | null>(null);
+  const [lanternNextGame, setLanternNextGame] = useState<boolean>(false);
   const [backupText, setBackupText] = useState<string>('');
   const [backupStatus, setBackupStatus] = useState<string | null>(null);
 
   const difficulty = useGameStore((s) => s.difficulty);
   const isDaily = useGameStore((s) => s.isDaily);
+  const lantern = useGameStore((s) => s.lantern);
   const noteMode = useGameStore((s) => s.noteMode);
   const theoryMode = useGameStore((s) => s.theoryMode);
   const activeHint = useGameStore((s) => s.activeHint);
@@ -170,7 +172,11 @@ export function App() {
             onClick={() => setOverlay('difficulty')}
             className="rounded-xl border border-accent/40 bg-accent/15 px-2.5 py-1 text-xs font-semibold text-accent transition-transform active:scale-95"
           >
-            {isDaily ? `Günlük · ${DIFFICULTY_META[difficulty].label}` : DIFFICULTY_META[difficulty].label}
+            {lantern.enabled
+              ? `Fener · ${DIFFICULTY_META[difficulty].label}`
+              : isDaily
+                ? `Günlük · ${DIFFICULTY_META[difficulty].label}`
+                : DIFFICULTY_META[difficulty].label}
           </button>
         </div>
 
@@ -320,6 +326,19 @@ export function App() {
 
             <button
               type="button"
+              onClick={() => setLanternNextGame((prev) => !prev)}
+              className={`flex items-center justify-between rounded-xl border px-3.5 py-2.5 text-xs font-medium transition-transform active:scale-95 ${
+                lanternNextGame
+                  ? 'border-accent bg-accent/20 text-accent'
+                  : 'border-border bg-bg text-given'
+              }`}
+            >
+              <span>Fener Modu (4 kutu aydınlık başlar)</span>
+              <span>{lanternNextGame ? 'Açık' : 'Kapalı'}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={startDailyGame}
               className={`flex items-center justify-between rounded-xl border px-3.5 py-3 text-left transition-transform active:scale-95 ${
                 isDaily
@@ -342,7 +361,7 @@ export function App() {
                   key={d}
                   type="button"
                   onClick={() => {
-                    void startNewGame(d);
+                    void startNewGame(d, { lanternMode: lanternNextGame });
                   }}
                   className={`flex flex-col items-start gap-0.5 rounded-xl border px-3.5 py-3 text-left transition-transform active:scale-95 ${
                     !isDaily && d === difficulty

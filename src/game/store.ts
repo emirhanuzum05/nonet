@@ -48,6 +48,15 @@ import {
   getDailySeed,
   recordDailyCompletion,
 } from '../features/daily/dailyEngine';
+import {
+  createInitialLitBoxes,
+  ensureLanternHasProgress,
+  getVisibleInitialPuzzle,
+  INITIAL_LANTERN,
+  isCellLit,
+  revealBoxOnUnitComplete,
+  type LanternState,
+} from './modes/lantern';
 
 export type ActiveOverlay = 'none' | 'difficulty' | 'prefs';
 
@@ -73,8 +82,10 @@ export interface GameStore {
   dailyDateKey: string | null;
   targetDifficulty: Difficulty;
   difficulty: Difficulty;
+  rawPuzzle: Grid;
   initialPuzzle: Grid;
   solution: Grid;
+  lantern: LanternState;
   history: HistoryEvent[];
   grid: Grid;
   notes: CandidateBoard;
@@ -107,7 +118,7 @@ export interface GameStore {
   nineGlowSeq: number;
 
   hydrate: () => Promise<void>;
-  startNewGame: (difficulty: Difficulty) => Promise<void>;
+  startNewGame: (difficulty: Difficulty, options?: { lanternMode?: boolean }) => Promise<void>;
   startDailyGame: () => void;
   selectCell: (cell: number | null) => void;
   toggleNoteMode: () => void;
@@ -142,6 +153,7 @@ function buildInitialStarter() {
       seed: gen.seed,
       targetDifficulty: gen.targetDifficulty,
       difficulty: gen.difficulty,
+      rawPuzzle: gen.puzzle,
       initialPuzzle: gen.puzzle,
       solution: gen.solution,
       history,
@@ -154,6 +166,7 @@ function buildInitialStarter() {
       seed: 'nonet:starter:fallback',
       targetDifficulty: 'easy' as Difficulty,
       difficulty: 'easy' as Difficulty,
+      rawPuzzle: empty,
       initialPuzzle: empty,
       solution: empty,
       history: [] as HistoryEvent[],
@@ -328,8 +341,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
   dailyDateKey: null,
   targetDifficulty: starter.targetDifficulty,
   difficulty: starter.difficulty,
+  rawPuzzle: starter.rawPuzzle,
   initialPuzzle: starter.initialPuzzle,
   solution: starter.solution,
+  lantern: INITIAL_LANTERN,
   history: starter.history,
   grid: starter.grid,
   notes: starter.notes,
@@ -391,8 +406,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
           dailyDateKey: dateKey,
           targetDifficulty: localSnap.targetDifficulty,
           difficulty: localSnap.difficulty,
+          rawPuzzle: puzzle,
           initialPuzzle: puzzle,
           solution,
+          lantern: INITIAL_LANTERN,
           history,
           grid: derived.grid,
           notes: derived.notes,
@@ -418,7 +435,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
     persistSnapshot(get());
   },
 
-  startNewGame: async (difficulty) => {
+  startNewGame: async (difficulty, options) => {
+    const lanternEnabled = Boolean(options?.lanternMode);
     set({
       isGenerating: true,
       activeOverlay: 'none',
@@ -435,8 +453,21 @@ export const useGameStore = create<GameStore>((set, get) => ({
     try {
       const next = await puzzlePool.acquire(difficulty);
       const history: HistoryEvent[] = [];
-      const derived = deriveBoardFromHistory(next.puzzle, history);
-      const firstEmpty = Array.from(next.puzzle).findIndex((v) => v === 0);
+      let lanternState: LanternState = INITIAL_LANTERN;
+      let effectiveInitial = next.puzzle;
+
+      if (lanternEnabled) {
+        lanternState = ensureLanternHasProgress(next.puzzle, {
+          enabled: true,
+          litBoxes: createInitialLitBoxes(),
+        });
+        effectiveInitial = getVisibleInitialPuzzle(next.puzzle, lanternState);
+      }
+
+      const derived = deriveBoardFromHistory(effectiveInitial, history);
+      const firstEmpty = Array.from(effectiveInitial).findIndex(
+        (v, idx) => v === 0 && (!lanternEnabled || isCellLit(lanternState.litBoxes, idx)),
+      );
 
       set({
         seed: next.seed,
@@ -444,8 +475,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
         dailyDateKey: null,
         targetDifficulty: next.targetDifficulty,
         difficulty: next.difficulty,
-        initialPuzzle: next.puzzle,
+        rawPuzzle: next.puzzle,
+        initialPuzzle: effectiveInitial,
         solution: next.solution,
+        lantern: lanternState,
         history,
         grid: derived.grid,
         notes: derived.notes,
@@ -478,8 +511,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
       dailyDateKey: dateKey,
       targetDifficulty: gen.targetDifficulty,
       difficulty: gen.difficulty,
+      rawPuzzle: gen.puzzle,
       initialPuzzle: gen.puzzle,
       solution: gen.solution,
+      lantern: INITIAL_LANTERN,
       history,
       grid: derived.grid,
       notes: derived.notes,
@@ -503,6 +538,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
   selectCell: (cell) => {
     if (cell !== null && (cell < 0 || cell >= CELL_COUNT)) return;
+    const { lantern } = get();
+    if (cell !== null && lantern.enabled && !isCellLit(lantern.litBoxes, cell)) {
+      return;
+    }
     set({ selectedCell: cell });
   },
 
@@ -536,6 +575,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       const tVal = state.theoryGrid[cell] ?? 0;
       if (tVal === 0) continue;
       if ((state.initialPuzzle[cell] ?? 0) !== 0) continue;
+      if (state.lantern.enabled && !isCellLit(state.lantern.litBoxes, cell)) continue;
       const curVal = state.grid[cell] ?? 0;
       if (curVal !== tVal) {
         nextHistory.push({
@@ -656,6 +696,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const cell = options?.targetCell ?? state.selectedCell;
     if (cell === null || cell < 0 || cell >= CELL_COUNT) return;
     if ((state.initialPuzzle[cell] ?? 0) !== 0) return;
+    if (state.lantern.enabled && !isCellLit(state.lantern.litBoxes, cell)) return;
 
     if (state.theoryMode && !options?.forceNote) {
       if ((state.grid[cell] ?? 0) !== 0) return;
@@ -720,7 +761,18 @@ export const useGameStore = create<GameStore>((set, get) => ({
         ? computeCompletionWave(prevGrid, derived.grid, cell)
         : { delaysMs: {}, nineCompleteCells: [], completedUnitCount: 0, chordNotes: [] };
 
-    const unitConflicts = findConflictingCells(derived.grid);
+    let nextLantern = state.lantern;
+    let nextInitialPuzzle = state.initialPuzzle;
+    let finalDerived = derived;
+
+    if (state.lantern.enabled) {
+      nextLantern = revealBoxOnUnitComplete(nextLantern, wave.completedUnitCount);
+      nextLantern = ensureLanternHasProgress(derived.grid, nextLantern);
+      nextInitialPuzzle = getVisibleInitialPuzzle(state.rawPuzzle, nextLantern);
+      finalDerived = deriveBoardFromHistory(nextInitialPuzzle, nextHistory);
+    }
+
+    const unitConflicts = findConflictingCells(finalDerived.grid);
     const expectedDigit = state.solution[cell] ?? 0;
     const isWrongDigit = nextVal !== 0 && expectedDigit !== 0 && nextVal !== expectedDigit;
     const hasNewConflict =
@@ -744,8 +796,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
       soundEngine.playChord(wave.chordNotes);
     }
 
-    const allFilled = Array.from(derived.grid).every((v) => v !== 0);
-    const solved = isGridSolved(derived.grid);
+    const allFilled = Array.from(finalDerived.grid).every((v) => v !== 0);
+    const solved = isGridSolved(finalDerived.grid);
     const nextStats = finalizeCompletionIfNeeded(
       state.isSolved,
       solved,
@@ -761,8 +813,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
     set({
       history: nextHistory,
-      grid: derived.grid,
-      notes: derived.notes,
+      initialPuzzle: nextInitialPuzzle,
+      lantern: nextLantern,
+      grid: finalDerived.grid,
+      notes: finalDerived.notes,
       isSolved: solved,
       finaleDismissed: solved ? false : state.finaleDismissed,
       stats: nextStats,
@@ -774,7 +828,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       nineGlowCells: wave.nineCompleteCells,
       nineGlowSeq: wave.nineCompleteCells.length > 0 ? state.nineGlowSeq + 1 : state.nineGlowSeq,
     });
-    persistSnapshot({ ...get(), history: nextHistory });
+    persistSnapshot({ ...get(), initialPuzzle: nextInitialPuzzle, history: nextHistory });
   },
 
   clearCell: (targetCell) => {
@@ -783,6 +837,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const cell = targetCell ?? state.selectedCell;
     if (cell === null || cell < 0 || cell >= CELL_COUNT) return;
     if ((state.initialPuzzle[cell] ?? 0) !== 0) return;
+    if (state.lantern.enabled && !isCellLit(state.lantern.litBoxes, cell)) return;
 
     if (state.theoryMode && (state.theoryGrid[cell] ?? 0) !== 0) {
       const nextTheory = cloneGrid(state.theoryGrid);
