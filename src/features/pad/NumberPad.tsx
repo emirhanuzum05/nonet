@@ -1,5 +1,4 @@
 import { useCallback, useRef, useState } from 'react';
-import { countRemainingDigits } from '../../game/selectors';
 import { useGameStore } from '../../game/store';
 
 const ROW_ONE = [1, 2, 3, 4, 5] as const;
@@ -44,12 +43,58 @@ function RemainingRing({ remaining }: { readonly remaining: number }) {
   );
 }
 
+interface DigitKeyProps {
+  readonly digit: number;
+  readonly isLocked: boolean;
+  readonly isPressed: boolean;
+  readonly onPressDown: (digit: number) => void;
+  readonly onPressUp: (digit: number) => void;
+  readonly onPressCancel: (digit: number) => void;
+}
+
+function DigitKey({
+  digit,
+  isLocked,
+  isPressed,
+  onPressDown,
+  onPressUp,
+  onPressCancel,
+}: DigitKeyProps) {
+  const remaining = useGameStore((s) => {
+    let placed = 0;
+    for (let i = 0; i < 81; i++) {
+      if (s.grid[i] === digit) placed += 1;
+    }
+    return Math.max(0, 9 - placed);
+  });
+
+  return (
+    <button
+      type="button"
+      aria-label={`Rakam ${digit}${isLocked ? ', kilitli' : ''}`}
+      aria-pressed={isLocked}
+      onPointerDown={() => onPressDown(digit)}
+      onPointerUp={() => onPressUp(digit)}
+      onPointerCancel={() => onPressCancel(digit)}
+      onPointerLeave={() => onPressCancel(digit)}
+      style={{ minHeight: '56px' }}
+      className={`flex items-center justify-center gap-1.5 rounded-xl border transition-transform duration-150 ${
+        isLocked
+          ? 'border-accent bg-accent/25 text-accent'
+          : 'border-border bg-surface text-given'
+      } ${isPressed ? 'scale-95' : 'scale-100'}`}
+    >
+      <span className="text-lg font-semibold leading-none">{digit}</span>
+      <RemainingRing remaining={remaining} />
+    </button>
+  );
+}
+
 export function NumberPad() {
   const [pressedKey, setPressedKey] = useState<string | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
   const lockedByLongPressRef = useRef<boolean>(false);
 
-  const remainingList = useGameStore((s) => countRemainingDigits(s.grid));
   const lockedDigit = useGameStore((s) => s.lockedDigit);
   const inputDigit = useGameStore((s) => s.inputDigit);
   const clearCell = useGameStore((s) => s.clearCell);
@@ -113,63 +158,31 @@ export function NumberPad() {
       className="mx-auto flex w-full max-w-md flex-col gap-2"
     >
       <div className="grid grid-cols-5 gap-2">
-        {ROW_ONE.map((digit) => {
-          const isLocked = lockedDigit === digit;
-          const isPressed = pressedKey === `d-${digit}`;
-          const rem = remainingList[digit] ?? 0;
-
-          return (
-            <button
-              key={digit}
-              type="button"
-              aria-label={`Rakam ${digit}${isLocked ? ', kilitli' : ''}`}
-              aria-pressed={isLocked}
-              onPointerDown={() => handleDigitPointerDown(digit)}
-              onPointerUp={() => handleDigitPointerUp(digit)}
-              onPointerCancel={() => handleDigitPointerCancel(digit)}
-              onPointerLeave={() => handleDigitPointerCancel(digit)}
-              style={{ minHeight: '56px' }}
-              className={`flex items-center justify-center gap-1.5 rounded-xl border transition-transform duration-150 ${
-                isLocked
-                  ? 'border-accent bg-accent/25 text-accent'
-                  : 'border-border bg-surface text-given'
-              } ${isPressed ? 'scale-95' : 'scale-100'}`}
-            >
-              <span className="text-lg font-semibold leading-none">{digit}</span>
-              <RemainingRing remaining={rem} />
-            </button>
-          );
-        })}
+        {ROW_ONE.map((digit) => (
+          <DigitKey
+            key={digit}
+            digit={digit}
+            isLocked={lockedDigit === digit}
+            isPressed={pressedKey === `d-${digit}`}
+            onPressDown={handleDigitPointerDown}
+            onPressUp={handleDigitPointerUp}
+            onPressCancel={handleDigitPointerCancel}
+          />
+        ))}
       </div>
 
       <div className="grid grid-cols-5 gap-2">
-        {ROW_TWO.map((digit) => {
-          const isLocked = lockedDigit === digit;
-          const isPressed = pressedKey === `d-${digit}`;
-          const rem = remainingList[digit] ?? 0;
-
-          return (
-            <button
-              key={digit}
-              type="button"
-              aria-label={`Rakam ${digit}${isLocked ? ', kilitli' : ''}`}
-              aria-pressed={isLocked}
-              onPointerDown={() => handleDigitPointerDown(digit)}
-              onPointerUp={() => handleDigitPointerUp(digit)}
-              onPointerCancel={() => handleDigitPointerCancel(digit)}
-              onPointerLeave={() => handleDigitPointerCancel(digit)}
-              style={{ minHeight: '56px' }}
-              className={`flex items-center justify-center gap-1.5 rounded-xl border transition-transform duration-150 ${
-                isLocked
-                  ? 'border-accent bg-accent/25 text-accent'
-                  : 'border-border bg-surface text-given'
-              } ${isPressed ? 'scale-95' : 'scale-100'}`}
-            >
-              <span className="text-lg font-semibold leading-none">{digit}</span>
-              <RemainingRing remaining={rem} />
-            </button>
-          );
-        })}
+        {ROW_TWO.map((digit) => (
+          <DigitKey
+            key={digit}
+            digit={digit}
+            isLocked={lockedDigit === digit}
+            isPressed={pressedKey === `d-${digit}`}
+            onPressDown={handleDigitPointerDown}
+            onPressUp={handleDigitPointerUp}
+            onPressCancel={handleDigitPointerCancel}
+          />
+        ))}
 
         <button
           type="button"

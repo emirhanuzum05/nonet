@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import {
   CELL_COUNT,
   cloneGrid,
+  createEmptyGrid,
   generatePuzzle,
   type Difficulty,
   type Grid,
@@ -60,23 +61,43 @@ export interface GameStore {
 }
 
 function buildInitialStarter() {
-  const gen = generatePuzzle('nonet:starter:v1', 'easy');
-  const history: HistoryEvent[] = [];
-  const derived = deriveBoardFromHistory(gen.puzzle, history);
-  return {
-    seed: gen.seed,
-    targetDifficulty: gen.targetDifficulty,
-    difficulty: gen.difficulty,
-    initialPuzzle: gen.puzzle,
-    solution: gen.solution,
-    history,
-    grid: derived.grid,
-    notes: derived.notes,
-  };
+  try {
+    const gen = generatePuzzle('nonet:starter:v1', 'easy');
+    const history: HistoryEvent[] = [];
+    const derived = deriveBoardFromHistory(gen.puzzle, history);
+    return {
+      seed: gen.seed,
+      targetDifficulty: gen.targetDifficulty,
+      difficulty: gen.difficulty,
+      initialPuzzle: gen.puzzle,
+      solution: gen.solution,
+      history,
+      grid: derived.grid,
+      notes: derived.notes,
+    };
+  } catch {
+    const empty = createEmptyGrid();
+    return {
+      seed: 'nonet:starter:fallback',
+      targetDifficulty: 'easy' as Difficulty,
+      difficulty: 'easy' as Difficulty,
+      initialPuzzle: empty,
+      solution: empty,
+      history: [] as HistoryEvent[],
+      grid: empty,
+      notes: new Uint16Array(CELL_COUNT),
+    };
+  }
 }
 
 const starter = buildInitialStarter();
-const initialPrefs = loadPrefsLocal();
+const initialPrefs = (() => {
+  try {
+    return loadPrefsLocal();
+  } catch {
+    return { leftHanded: false, showTimer: false };
+  }
+})();
 
 function persistSnapshot(state: {
   seed: string;
@@ -87,17 +108,21 @@ function persistSnapshot(state: {
   history: HistoryEvent[];
   elapsedSeconds: number;
 }): void {
-  saveActiveGameLocal({
-    seed: state.seed,
-    targetDifficulty: state.targetDifficulty,
-    difficulty: state.difficulty,
-    puzzle: Array.from(state.initialPuzzle),
-    solution: Array.from(state.solution),
-    history: state.history,
-    elapsedSeconds: state.elapsedSeconds,
-    updatedAt: Date.now(),
-  });
-  void saveHistoryToIdb(state.history);
+  try {
+    saveActiveGameLocal({
+      seed: state.seed,
+      targetDifficulty: state.targetDifficulty,
+      difficulty: state.difficulty,
+      puzzle: Array.from(state.initialPuzzle),
+      solution: Array.from(state.solution),
+      history: state.history,
+      elapsedSeconds: state.elapsedSeconds,
+      updatedAt: Date.now(),
+    });
+    void saveHistoryToIdb(state.history);
+  } catch {
+    // Depolama hatasi arayuzu kilitlemesin
+  }
 }
 
 export const useGameStore = create<GameStore>((set, get) => ({
@@ -121,32 +146,41 @@ export const useGameStore = create<GameStore>((set, get) => ({
   hydrated: false,
 
   hydrate: async () => {
-    puzzlePool.warmAll();
-    const localSnap = loadActiveGameLocal();
-    const idbHistory = await loadHistoryFromIdb();
+    try {
+      puzzlePool.warmAll();
+    } catch {
+      // Worker baslatilamazsa fallback devam etsin
+    }
 
-    if (localSnap) {
-      const puzzle = Uint8Array.from(localSnap.puzzle);
-      const solution = Uint8Array.from(localSnap.solution);
-      const history =
-        idbHistory && idbHistory.length >= localSnap.history.length
-          ? idbHistory
-          : localSnap.history;
-      const derived = deriveBoardFromHistory(puzzle, history);
+    try {
+      const localSnap = loadActiveGameLocal();
+      const idbHistory = await loadHistoryFromIdb();
 
-      set({
-        seed: localSnap.seed,
-        targetDifficulty: localSnap.targetDifficulty,
-        difficulty: localSnap.difficulty,
-        initialPuzzle: puzzle,
-        solution,
-        history,
-        grid: derived.grid,
-        notes: derived.notes,
-        elapsedSeconds: localSnap.elapsedSeconds ?? 0,
-        hydrated: true,
-      });
-      return;
+      if (localSnap) {
+        const puzzle = Uint8Array.from(localSnap.puzzle);
+        const solution = Uint8Array.from(localSnap.solution);
+        const history =
+          idbHistory && idbHistory.length >= localSnap.history.length
+            ? idbHistory
+            : localSnap.history;
+        const derived = deriveBoardFromHistory(puzzle, history);
+
+        set({
+          seed: localSnap.seed,
+          targetDifficulty: localSnap.targetDifficulty,
+          difficulty: localSnap.difficulty,
+          initialPuzzle: puzzle,
+          solution,
+          history,
+          grid: derived.grid,
+          notes: derived.notes,
+          elapsedSeconds: localSnap.elapsedSeconds ?? 0,
+          hydrated: true,
+        });
+        return;
+      }
+    } catch {
+      // Kayitli veri bozuksa mevcut baslangic tahtasi ile devam et
     }
 
     set({ hydrated: true });
@@ -155,28 +189,32 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
   startNewGame: async (difficulty) => {
     set({ isGenerating: true, activeOverlay: 'none', lockedDigit: null });
-    const next = await puzzlePool.acquire(difficulty);
-    const history: HistoryEvent[] = [];
-    const derived = deriveBoardFromHistory(next.puzzle, history);
-    const firstEmpty = Array.from(next.puzzle).findIndex((v) => v === 0);
+    try {
+      const next = await puzzlePool.acquire(difficulty);
+      const history: HistoryEvent[] = [];
+      const derived = deriveBoardFromHistory(next.puzzle, history);
+      const firstEmpty = Array.from(next.puzzle).findIndex((v) => v === 0);
 
-    set({
-      seed: next.seed,
-      targetDifficulty: next.targetDifficulty,
-      difficulty: next.difficulty,
-      initialPuzzle: next.puzzle,
-      solution: next.solution,
-      history,
-      grid: derived.grid,
-      notes: derived.notes,
-      selectedCell: firstEmpty >= 0 ? firstEmpty : 0,
-      noteMode: false,
-      lockedDigit: null,
-      elapsedSeconds: 0,
-      isSolved: false,
-      isGenerating: false,
-    });
-    persistSnapshot(get());
+      set({
+        seed: next.seed,
+        targetDifficulty: next.targetDifficulty,
+        difficulty: next.difficulty,
+        initialPuzzle: next.puzzle,
+        solution: next.solution,
+        history,
+        grid: derived.grid,
+        notes: derived.notes,
+        selectedCell: firstEmpty >= 0 ? firstEmpty : 0,
+        noteMode: false,
+        lockedDigit: null,
+        elapsedSeconds: 0,
+        isSolved: false,
+        isGenerating: false,
+      });
+      persistSnapshot(get());
+    } catch {
+      set({ isGenerating: false });
+    }
   },
 
   selectCell: (cell) => {

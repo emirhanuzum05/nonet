@@ -1,6 +1,6 @@
 import { memo, useCallback, useRef, useState, type PointerEvent, type KeyboardEvent } from 'react';
 import { getCellAtPointer, stepCellByKey, useGameStore } from '../../game/store';
-import { getCellHighlight, getCellNotesList } from '../../game/selectors';
+import { getCellHighlight } from '../../game/selectors';
 
 interface BoardCellProps {
   readonly index: number;
@@ -11,10 +11,8 @@ const BoardCell = memo(function BoardCell({ index }: BoardCellProps) {
 
   const isGiven = useGameStore((s) => (s.initialPuzzle[index] ?? 0) !== 0);
   const value = useGameStore((s) => s.grid[index] ?? 0);
+  const noteMask = useGameStore((s) => s.notes[index] ?? 0);
   const highlight = useGameStore((s) => getCellHighlight(index, s.selectedCell, s.grid));
-  const notesList = useGameStore((s) =>
-    value === 0 ? getCellNotesList(s.notes, index) : [],
-  );
 
   const row = Math.floor(index / 9);
   const col = index % 9;
@@ -64,18 +62,21 @@ const BoardCell = memo(function BoardCell({ index }: BoardCellProps) {
         >
           {value}
         </span>
-      ) : notesList.length > 0 ? (
+      ) : noteMask !== 0 ? (
         <div className="grid h-full w-full grid-cols-3 grid-rows-3 place-items-center p-0.5">
-          {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((d) => (
-            <span
-              key={d}
-              className={`text-[9px] leading-none ${
-                notesList.includes(d) ? 'font-medium text-muted' : 'text-transparent'
-              }`}
-            >
-              {d}
-            </span>
-          ))}
+          {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((d) => {
+            const active = ((noteMask >> d) & 1) === 1;
+            return (
+              <span
+                key={d}
+                className={`text-[9px] leading-none ${
+                  active ? 'font-medium text-muted' : 'text-transparent'
+                }`}
+              >
+                {d}
+              </span>
+            );
+          })}
         </div>
       ) : null}
     </div>
