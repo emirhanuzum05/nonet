@@ -140,4 +140,3 @@ class SoundEngine {
 }
 
 export const soundEngine = new SoundEngine();
-void prevTime;
