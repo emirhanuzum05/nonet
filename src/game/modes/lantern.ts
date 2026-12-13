@@ -1,5 +1,4 @@
 import {
-  BOX_SIZE,
   CELL_COUNT,
   GRID_SIZE,
   boxOf,
@@ -10,7 +9,7 @@ import {
 
 export interface LanternState {
   readonly enabled: boolean;
-  readonly litBoxes: readonly number[]; // 0..8 arasi aydinlik 3x3 kutular
+  readonly litBoxes: readonly number[];
 }
 
 export const INITIAL_LANTERN: LanternState = {
@@ -19,7 +18,6 @@ export const INITIAL_LANTERN: LanternState = {
 };
 
 export function createInitialLitBoxes(): number[] {
-  // 4 kose kutusu (0, 2, 6, 8) aydinlik baslar
   return [0, 2, 6, 8];
 }
 
@@ -92,34 +90,11 @@ export function ensureLanternHasProgress(
     const visibleGrid = getVisibleBoardForLogic(grid, probeLantern);
     const step = findNextLogicStep(visibleGrid);
 
-    // Aydinlik alanda mantiksal hamle varsa yeni kutu acmaya gerek yok
     if (step && step.cells.every((c) => isCellLit(currentLit, c))) {
       break;
     }
 
-    // Tamamlanmamis aydinlik hucre kaldiysa ve hamle bulunamadiysa yeni kutu aydinlat
-    const hasUnlitOrEmptyInLit = currentLit.some((b) => {
-      const br = Math.floor(b / BOX_SIZE) * BOX_SIZE;
-      const bc = (b % BOX_SIZE) * BOX_SIZE;
-      for (let dr = 0; dr < BOX_SIZE; dr++) {
-        for (let dc = 0; dc < BOX_SIZE; dc++) {
-          const cell = (br + dr) * GRID_SIZE + (bc + dc);
-          if (visibleGrid[cell] === 0) return true;
-        }
-      }
-      return false;
-    });
-
-    if (!hasUnlitOrEmptyInLit && currentLit.length < GRID_SIZE) {
-      currentLit = revealNextDarkBox(currentLit);
-      continue;
-    }
-
-    if (!step) {
-      currentLit = revealNextDarkBox(currentLit);
-    } else {
-      break;
-    }
+    currentLit = revealNextDarkBox(currentLit);
   }
 
   return { enabled: true, litBoxes: currentLit };
