@@ -5,10 +5,12 @@ import { computeCompletionWave } from './ripple';
 describe('NONET Dalga & Tamamlanma Hesabi (Faz 3)', () => {
   it('bir satir tamamlandiginda mesafeye gore dalga gecikmesi uretir', () => {
     const base = createEmptyGrid();
-    // 0. satir: 1..8 dolu, sadece 7. sutun (hucre 7) bos olsun
-    for (let c = 0; c < 8; c++) {
+    // 0. satir: 0..6 sutunlar 1..7, 8. sutun (index 8) 8; 7. sutun (index 7) bos
+    for (let c = 0; c < 7; c++) {
       base[c] = c + 1;
     }
+    base[8] = 8;
+
     const next = new Uint8Array(base);
     next[7] = 9;
 
@@ -16,6 +18,7 @@ describe('NONET Dalga & Tamamlanma Hesabi (Faz 3)', () => {
     expect(wave.completedUnitCount).toBe(1);
     expect(wave.delaysMs[7]).toBe(0);
     expect(wave.delaysMs[6]).toBe(35);
+    expect(wave.delaysMs[8]).toBe(35);
     expect(wave.delaysMs[0]).toBe(245);
   });
 
@@ -32,7 +35,6 @@ describe('NONET Dalga & Tamamlanma Hesabi (Faz 3)', () => {
       '345286179',
     );
     const prev = new Uint8Array(solvedLike);
-    // Son 5 rakamini (hucre 4 -> row 0 col 4) bos birakalim
     prev[4] = 0;
 
     const wave = computeCompletionWave(prev, solvedLike, 4);

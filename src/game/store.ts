@@ -56,7 +56,7 @@ export interface GameStore {
   popSeq: number;
   waveDelays: Record<number, number>;
   waveSeq: number;
-  nineGlowCells: number[];
+  nineGlowCells: readonly number[];
   nineGlowSeq: number;
 
   hydrate: () => Promise<void>;
