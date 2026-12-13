@@ -6,7 +6,6 @@ import {
   generatePuzzle,
   isGridSolved,
 } from '../../engine';
-import { clearCandidate } from '../../engine/techniques';
 import {
   createInitialLitBoxes,
   ensureLanternHasProgress,
@@ -48,8 +47,12 @@ describe('NONET Fener Modu (Faz 6)', () => {
           }
         }
         const step = findNextLogicStep(visibleGrid, cands);
+        const validLitStep =
+          step !== null &&
+          step.cells.every((c) => isCellLit(lantern.litBoxes, c)) &&
+          (!step.placement || isCellLit(lantern.litBoxes, step.placement.cell));
 
-        if (!step) {
+        if (!validLitStep) {
           if (lantern.litBoxes.length < 9) {
             lantern = {
               enabled: true,
@@ -57,7 +60,6 @@ describe('NONET Fener Modu (Faz 6)', () => {
             };
             continue;
           }
-          // Tum kutular acik oldugunda cozumdeki ilk bos hucreyi doldurarak ilerle
           const nextEmpty = Array.from(work).findIndex((v) => v === 0);
           if (nextEmpty >= 0 && (gen.solution[nextEmpty] ?? 0) !== 0) {
             work[nextEmpty] = gen.solution[nextEmpty]!;
@@ -81,11 +83,6 @@ describe('NONET Fener Modu (Faz 6)', () => {
             }
             extraNotes[elim.cell] = blocked;
           }
-        } else {
-          lantern = {
-            enabled: true,
-            litBoxes: revealBoxOnUnitComplete(lantern, 1).litBoxes,
-          };
         }
       }
 

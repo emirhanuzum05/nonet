@@ -90,7 +90,12 @@ export function ensureLanternHasProgress(
     const visibleGrid = getVisibleBoardForLogic(grid, probeLantern);
     const step = findNextLogicStep(visibleGrid);
 
-    if (step && step.cells.every((c) => isCellLit(currentLit, c))) {
+    const stepTargetsLit =
+      step !== null &&
+      step.cells.every((c) => isCellLit(currentLit, c)) &&
+      (!step.placement || isCellLit(currentLit, step.placement.cell));
+
+    if (stepTargetsLit) {
       break;
     }
 
