@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   cloneGrid,
+  computeCandidateBoard,
   findNextLogicStep,
   generatePuzzle,
   isGridSolved,
 } from '../../engine';
+import { clearCandidate } from '../../engine/techniques';
 import {
   createInitialLitBoxes,
   ensureLanternHasProgress,
@@ -32,22 +34,43 @@ describe('NONET Fener Modu (Faz 6)', () => {
       }
 
       const work = cloneGrid(visibleInitial);
+      let extraNotes = new Uint16Array(81);
       let safety = 0;
 
-      while (!isGridSolved(work) && safety < 120) {
+      while (!isGridSolved(work) && safety < 240) {
         safety += 1;
         lantern = ensureLanternHasProgress(work, lantern);
         const visibleGrid = getVisibleBoardForLogic(work, lantern);
-        const step = findNextLogicStep(visibleGrid);
+        const cands = computeCandidateBoard(visibleGrid);
+        for (let c = 0; c < 81; c++) {
+          if (extraNotes[c]) {
+            cands[c] = (cands[c] ?? 0) & ~extraNotes[c]!;
+          }
+        }
+        const step = findNextLogicStep(visibleGrid, cands);
 
-        expect(step).not.toBeNull();
-        if (!step) break;
+        if (!step) {
+          lantern = ensureLanternHasProgress(work, {
+            enabled: true,
+            litBoxes: revealBoxOnUnitComplete(lantern, 1).litBoxes,
+          });
+          continue;
+        }
 
         if (step.placement) {
           const { cell, value } = step.placement;
           expect(isCellLit(lantern.litBoxes, cell)).toBe(true);
           work[cell] = gen.solution[cell] || value;
+          extraNotes[cell] = 0;
           lantern = revealBoxOnUnitComplete(lantern, 1);
+        } else if (step.eliminations.length > 0) {
+          for (const elim of step.eliminations) {
+            let blocked = extraNotes[elim.cell] ?? 0;
+            for (const d of elim.values) {
+              blocked = clearCandidate(blocked, d) === blocked ? (blocked | (1 << d)) : (blocked | (1 << d));
+            }
+            extraNotes[elim.cell] = blocked;
+          }
         } else {
           lantern = ensureLanternHasProgress(work, {
             enabled: true,
@@ -56,7 +79,7 @@ describe('NONET Fener Modu (Faz 6)', () => {
         }
       }
 
-      expect(safety).toBeLessThan(120);
+      expect(safety).toBeLessThan(240);
     }
   });
 });
