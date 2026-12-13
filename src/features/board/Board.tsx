@@ -1,6 +1,5 @@
 import { memo, useCallback, useRef, useState, type PointerEvent, type KeyboardEvent } from 'react';
 import { getCellAtPointer, stepCellByKey, useGameStore } from '../../game/store';
-import { getCellHighlight } from '../../game/selectors';
 
 interface BoardCellProps {
   readonly index: number;
@@ -12,10 +11,26 @@ const BoardCell = memo(function BoardCell({ index }: BoardCellProps) {
   const isGiven = useGameStore((s) => (s.initialPuzzle[index] ?? 0) !== 0);
   const value = useGameStore((s) => s.grid[index] ?? 0);
   const noteMask = useGameStore((s) => s.notes[index] ?? 0);
-  const highlight = useGameStore((s) => getCellHighlight(index, s.selectedCell, s.grid));
+  const isSelected = useGameStore((s) => s.selectedCell === index);
+  const selectedValue = useGameStore((s) =>
+    s.selectedCell !== null ? (s.grid[s.selectedCell] ?? 0) : 0,
+  );
+  const selectedCell = useGameStore((s) => s.selectedCell);
 
   const row = Math.floor(index / 9);
   const col = index % 9;
+  const box = Math.floor(row / 3) * 3 + Math.floor(col / 3);
+
+  const isSameDigit = !isSelected && value !== 0 && selectedValue === value;
+  const isPeer =
+    !isSelected &&
+    !isSameDigit &&
+    selectedCell !== null &&
+    (Math.floor(selectedCell / 9) === row ||
+      selectedCell % 9 === col ||
+      Math.floor(Math.floor(selectedCell / 9) / 3) * 3 +
+        Math.floor((selectedCell % 9) / 3) ===
+        box);
 
   const borderClasses = [
     col % 3 === 0 ? 'border-l-2 border-l-given/50' : 'border-l border-l-border',
@@ -24,14 +39,13 @@ const BoardCell = memo(function BoardCell({ index }: BoardCellProps) {
     row === 8 ? 'border-b-2 border-b-given/50' : '',
   ].join(' ');
 
-  const bgClass =
-    highlight === 'selected'
-      ? 'bg-accent/25'
-      : highlight === 'sameDigit'
-        ? 'bg-user/20'
-        : highlight === 'peer'
-          ? 'bg-surface'
-          : 'bg-bg';
+  const bgClass = isSelected
+    ? 'bg-accent/25'
+    : isSameDigit
+      ? 'bg-user/20'
+      : isPeer
+        ? 'bg-surface'
+        : 'bg-bg';
 
   const label =
     value !== 0
@@ -42,7 +56,7 @@ const BoardCell = memo(function BoardCell({ index }: BoardCellProps) {
     <div
       role="gridcell"
       aria-label={label}
-      aria-selected={highlight === 'selected'}
+      aria-selected={isSelected}
       data-cell={index}
       onPointerDown={() => setPressed(true)}
       onPointerUp={() => setPressed(false)}

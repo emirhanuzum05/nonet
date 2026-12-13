@@ -58,16 +58,17 @@ export function App() {
 
   useEffect(() => {
     const onHide = () => persistNow();
-    window.addEventListener('pagehide', onHide);
-    document.addEventListener('visibilitychange', () => {
+    const onVis = () => {
       if (document.visibilityState === 'hidden') persistNow();
-    });
+    };
+    window.addEventListener('pagehide', onHide);
+    document.addEventListener('visibilitychange', onVis);
     return () => {
       window.removeEventListener('pagehide', onHide);
+      document.removeEventListener('visibilitychange', onVis);
     };
   }, [persistNow]);
 
-  // Android geri tusu acik panelleri kapatsin
   useEffect(() => {
     if (activeOverlay === 'none') return;
     window.history.pushState({ nonetOverlay: activeOverlay }, '');
