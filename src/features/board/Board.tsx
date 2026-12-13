@@ -15,6 +15,7 @@ const BoardCell = memo(function BoardCell({ index }: BoardCellProps) {
   const theoryMode = useGameStore((s) => s.theoryMode);
   const noteMask = useGameStore((s) => s.notes[index] ?? 0);
   const isSelected = useGameStore((s) => s.selectedCell === index);
+  const isFinaleActive = useGameStore((s) => s.finaleActiveCell === index);
   const selectedValue = useGameStore((s) =>
     s.selectedCell !== null ? (s.grid[s.selectedCell] ?? 0) : 0,
   );
@@ -76,29 +77,33 @@ const BoardCell = memo(function BoardCell({ index }: BoardCellProps) {
     row === 8 ? 'border-b-2 border-b-given/55' : '',
   ].join(' ');
 
-  const bgClass = isTheoryConflict
-    ? 'bg-accent/30'
-    : hintHighlight === 'evidence'
-      ? 'bg-accent/25'
-      : hintHighlight === 'region'
-        ? 'bg-user/15'
-        : isSelected
-          ? 'bg-accent/25'
-          : isSameDigit
-            ? 'bg-user/20'
-            : isPeer
-              ? 'bg-surface'
-              : 'bg-bg';
+  const bgClass = isFinaleActive
+    ? 'bg-accent/35'
+    : isTheoryConflict
+      ? 'bg-accent/30'
+      : hintHighlight === 'evidence'
+        ? 'bg-accent/25'
+        : hintHighlight === 'region'
+          ? 'bg-user/15'
+          : isSelected
+            ? 'bg-accent/25'
+            : isSameDigit
+              ? 'bg-user/20'
+              : isPeer
+                ? 'bg-surface'
+                : 'bg-bg';
 
-  const animClass = isNineGlow
-    ? 'anim-nine-glow'
-    : waveDelay !== undefined
-      ? 'anim-wave-pulse'
-      : isPopping
-        ? 'anim-cell-pop'
-        : '';
+  const animClass = isFinaleActive
+    ? 'anim-cell-pop'
+    : isNineGlow
+      ? 'anim-nine-glow'
+      : waveDelay !== undefined
+        ? 'anim-wave-pulse'
+        : isPopping
+          ? 'anim-cell-pop'
+          : '';
 
-  const animKey = `${isNineGlow ? `n${nineGlowSeq}` : ''}-${
+  const animKey = `${isFinaleActive ? `f-${index}` : ''}-${isNineGlow ? `n${nineGlowSeq}` : ''}-${
     waveDelay !== undefined ? `w${waveSeq}` : ''
   }-${isPopping ? `p${popSeq}` : ''}`;
 

@@ -10,6 +10,62 @@ const DIGIT_FREQUENCIES: readonly number[] = [
   783.99, // 9
 ];
 
+export interface FinaleNoteEvent {
+  readonly cell: number;
+  readonly digit: number;
+  readonly delayMs: number;
+  readonly durationMs: number;
+}
+
+export function buildFinaleSequence(
+  initialPuzzle: ArrayLike<number>,
+  solution: ArrayLike<number>,
+  history: readonly { readonly type: string; readonly cell: number; readonly to: number }[],
+): FinaleNoteEvent[] {
+  const orderedPlacements: Array<{ cell: number; digit: number; rawDeltaMs: number }> = [];
+  let prevTime = 0;
+
+  for (let i = 0; i < history.length; i++) {
+    const ev = history[i]!;
+    if (ev.type !== 'setValue') continue;
+    if ((initialPuzzle[ev.cell] ?? 0) !== 0) continue;
+    const solDigit = solution[ev.cell] ?? 0;
+    const digit = solDigit !== 0 ? solDigit : ev.to;
+    if (digit < 1 || digit > 9) continue;
+
+    const rawDelta = orderedPlacements.length === 0 ? 120 : 220;
+    prevTime += rawDelta;
+    orderedPlacements.push({
+      cell: ev.cell,
+      digit,
+      rawDeltaMs: rawDelta,
+    });
+  }
+
+  if (orderedPlacements.length === 0) {
+    for (let cell = 0; cell < 81; cell++) {
+      if ((initialPuzzle[cell] ?? 0) !== 0) continue;
+      const digit = solution[cell] ?? 0;
+      if (digit >= 1 && digit <= 9) {
+        orderedPlacements.push({ cell, digit, rawDeltaMs: 200 });
+      }
+    }
+  }
+
+  if (orderedPlacements.length === 0) return [];
+
+  // Toplam sureyi 12..20 sn (12000..20000 ms) arasinda tut
+  const targetTotalMs = Math.min(20000, Math.max(12000, orderedPlacements.length * 320));
+  const stepMs = Math.max(140, Math.floor(targetTotalMs / orderedPlacements.length));
+
+  return orderedPlacements.map((item, idx) => ({
+    cell: item.cell,
+    digit: item.digit,
+    delayMs: idx * stepMs,
+    durationMs: Math.min(480, Math.max(240, Math.floor(stepMs * 1.15))),
+  }));
+}
+
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private enabled = true;
@@ -58,11 +114,11 @@ class SoundEngine {
     osc.stop(now + durationSec + 0.02);
   }
 
-  public playDigit(digit: number): void {
+  public playDigit(digit: number, durationSec = 0.35): void {
     if (!this.enabled || digit < 1 || digit > 9) return;
     this.unlock();
     const freq = DIGIT_FREQUENCIES[digit - 1] ?? 440;
-    this.playTone(freq, 0, 0.35, 0.12, 'sine');
+    this.playTone(freq, 0, durationSec, 0.12, 'sine');
   }
 
   public playChord(notes: readonly number[], arpeggioStepSec = 0.045): void {
@@ -84,3 +140,4 @@ class SoundEngine {
 }
 
 export const soundEngine = new SoundEngine();
+void prevTime;

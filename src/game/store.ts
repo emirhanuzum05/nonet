@@ -19,11 +19,17 @@ import {
 } from '../engine/techniques';
 import {
   DEFAULT_PREFS,
+  DEFAULT_STATS,
+  exportBackupJson,
+  importBackupJson,
   loadActiveGameLocal,
   loadPrefsLocal,
+  loadStatsLocal,
   saveActiveGameLocal,
   savePrefsLocal,
+  saveStatsLocal,
   type PersistedPrefs,
+  type PersistedStats,
   type ThemeId,
 } from '../storage/local';
 import { loadHistoryFromIdb, saveHistoryToIdb } from '../storage/idb';
@@ -36,6 +42,12 @@ import {
 import { puzzlePool } from './puzzlePool';
 import { computeCompletionWave, hapticsEngine, soundEngine } from '../juice';
 import { evaluateTheoryConflicts } from './goldenStitch';
+import {
+  formatLocalDateKey,
+  getDailyDifficultyForDate,
+  getDailySeed,
+  recordDailyCompletion,
+} from '../features/daily/dailyEngine';
 
 export type ActiveOverlay = 'none' | 'difficulty' | 'prefs';
 
@@ -57,6 +69,8 @@ export type ActiveHintState =
 
 export interface GameStore {
   seed: string;
+  isDaily: boolean;
+  dailyDateKey: string | null;
   targetDifficulty: Difficulty;
   difficulty: Difficulty;
   initialPuzzle: Grid;
@@ -80,6 +94,9 @@ export interface GameStore {
   pureMode: boolean;
   elapsedSeconds: number;
   isSolved: boolean;
+  finaleDismissed: boolean;
+  finaleActiveCell: number | null;
+  stats: PersistedStats;
   isGenerating: boolean;
   hydrated: boolean;
   poppedCell: number | null;
@@ -91,6 +108,7 @@ export interface GameStore {
 
   hydrate: () => Promise<void>;
   startNewGame: (difficulty: Difficulty) => Promise<void>;
+  startDailyGame: () => void;
   selectCell: (cell: number | null) => void;
   toggleNoteMode: () => void;
   toggleTheoryMode: () => void;
@@ -101,12 +119,16 @@ export interface GameStore {
   applyHint: () => void;
   clearHint: () => void;
   dismissCompletionNotice: () => void;
+  dismissFinale: () => void;
+  setFinaleActiveCell: (cell: number | null) => void;
   setLockedDigit: (digit: number | null) => void;
   inputDigit: (digit: number, options?: { forceNote?: boolean; targetCell?: number }) => void;
   clearCell: (targetCell?: number) => void;
   undo: () => void;
   setOverlay: (overlay: ActiveOverlay) => void;
   updatePrefs: (patch: Partial<PersistedPrefs>) => void;
+  exportBackup: () => string;
+  importBackup: (rawJson: string) => boolean;
   tickSecond: () => void;
   persistNow: () => void;
 }
@@ -154,7 +176,6 @@ function computeLogicHintForGrid(grid: Grid, solution: Grid, tier: HintTier): Ac
     return { kind: 'error', conflictCells: wrongCells };
   }
 
-  // Basit naked single / hidden single / aday taramasi
   const candidates = new Uint16Array(CELL_COUNT);
   for (let cell = 0; cell < CELL_COUNT; cell++) {
     if ((grid[cell] ?? 0) !== 0) continue;
@@ -205,7 +226,6 @@ function computeLogicHintForGrid(grid: Grid, solution: Grid, tier: HintTier): Ac
     }
   }
 
-  // Cozumden siradaki ilk bos hucreyi goster
   for (let cell = 0; cell < CELL_COUNT; cell++) {
     if ((grid[cell] ?? 0) === 0 && (solution[cell] ?? 0) !== 0) {
       const r = Math.floor(cell / 9);
@@ -226,12 +246,50 @@ function computeLogicHintForGrid(grid: Grid, solution: Grid, tier: HintTier): Ac
   return null;
 }
 
+function finalizeCompletionIfNeeded(
+  prevSolved: boolean,
+  nextSolved: boolean,
+  prevStats: PersistedStats,
+  elapsedSeconds: number,
+  isDaily: boolean,
+  dailyDateKey: string | null,
+): PersistedStats {
+  if (prevSolved || !nextSolved) return prevStats;
+  const nextCount = prevStats.completedCount + 1;
+  const nextTotalSec = prevStats.totalSolvedSeconds + Math.max(1, elapsedSeconds);
+  const nextBest =
+    prevStats.bestSeconds === null
+      ? elapsedSeconds
+      : Math.min(prevStats.bestSeconds, elapsedSeconds);
+
+  const todayKey = dailyDateKey ?? formatLocalDateKey(new Date());
+  const nextStreak = isDaily
+    ? recordDailyCompletion(prevStats.streak, todayKey)
+    : prevStats.streak;
+
+  const updated: PersistedStats = {
+    completedCount: nextCount,
+    totalSolvedSeconds: nextTotalSec,
+    bestSeconds: nextBest,
+    streak: nextStreak,
+  };
+  saveStatsLocal(updated);
+  return updated;
+}
+
 const starter = buildInitialStarter();
 const initialPrefs = (() => {
   try {
     return loadPrefsLocal();
   } catch {
     return DEFAULT_PREFS;
+  }
+})();
+const initialStats = (() => {
+  try {
+    return loadStatsLocal();
+  } catch {
+    return DEFAULT_STATS;
   }
 })();
 
@@ -266,6 +324,8 @@ function persistSnapshot(state: {
 
 export const useGameStore = create<GameStore>((set, get) => ({
   seed: starter.seed,
+  isDaily: false,
+  dailyDateKey: null,
   targetDifficulty: starter.targetDifficulty,
   difficulty: starter.difficulty,
   initialPuzzle: starter.initialPuzzle,
@@ -289,6 +349,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
   pureMode: initialPrefs.pureMode,
   elapsedSeconds: 0,
   isSolved: false,
+  finaleDismissed: false,
+  finaleActiveCell: null,
+  stats: initialStats,
   isGenerating: false,
   hydrated: false,
   poppedCell: null,
@@ -308,6 +371,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     try {
       const localSnap = loadActiveGameLocal();
       const idbHistory = await loadHistoryFromIdb();
+      const latestStats = loadStatsLocal();
 
       if (localSnap) {
         const puzzle = Uint8Array.from(localSnap.puzzle);
@@ -318,9 +382,13 @@ export const useGameStore = create<GameStore>((set, get) => ({
             : localSnap.history;
         const derived = deriveBoardFromHistory(puzzle, history);
         const solved = isGridSolved(derived.grid);
+        const isDaily = localSnap.seed.includes('|');
+        const dateKey = isDaily ? localSnap.seed.split('|')[1] ?? null : null;
 
         set({
           seed: localSnap.seed,
+          isDaily,
+          dailyDateKey: dateKey,
           targetDifficulty: localSnap.targetDifficulty,
           difficulty: localSnap.difficulty,
           initialPuzzle: puzzle,
@@ -334,10 +402,14 @@ export const useGameStore = create<GameStore>((set, get) => ({
           completionNotice: null,
           elapsedSeconds: localSnap.elapsedSeconds ?? 0,
           isSolved: solved,
+          finaleDismissed: false,
+          finaleActiveCell: null,
+          stats: latestStats,
           hydrated: true,
         });
         return;
       }
+      set({ stats: latestStats });
     } catch {
       // Kayitli veri bozuksa mevcut baslangic tahtasi ile devam et
     }
@@ -357,6 +429,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
       theoryGrid: createEmptyGrid(),
       waveDelays: {},
       nineGlowCells: [],
+      finaleDismissed: false,
+      finaleActiveCell: null,
     });
     try {
       const next = await puzzlePool.acquire(difficulty);
@@ -366,6 +440,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
       set({
         seed: next.seed,
+        isDaily: false,
+        dailyDateKey: null,
         targetDifficulty: next.targetDifficulty,
         difficulty: next.difficulty,
         initialPuzzle: next.puzzle,
@@ -384,6 +460,45 @@ export const useGameStore = create<GameStore>((set, get) => ({
     } catch {
       set({ isGenerating: false });
     }
+  },
+
+  startDailyGame: () => {
+    const now = new Date();
+    const dateKey = formatLocalDateKey(now);
+    const seed = getDailySeed(dateKey);
+    const diff = getDailyDifficultyForDate(now);
+    const gen = generatePuzzle(seed, diff);
+    const history: HistoryEvent[] = [];
+    const derived = deriveBoardFromHistory(gen.puzzle, history);
+    const firstEmpty = Array.from(gen.puzzle).findIndex((v) => v === 0);
+
+    set({
+      seed: gen.seed,
+      isDaily: true,
+      dailyDateKey: dateKey,
+      targetDifficulty: gen.targetDifficulty,
+      difficulty: gen.difficulty,
+      initialPuzzle: gen.puzzle,
+      solution: gen.solution,
+      history,
+      grid: derived.grid,
+      notes: derived.notes,
+      selectedCell: firstEmpty >= 0 ? firstEmpty : 0,
+      noteMode: false,
+      lockedDigit: null,
+      activeOverlay: 'none',
+      activeHint: null,
+      completionNotice: null,
+      theoryMode: false,
+      theoryGrid: createEmptyGrid(),
+      elapsedSeconds: 0,
+      isSolved: false,
+      finaleDismissed: false,
+      finaleActiveCell: null,
+      waveDelays: {},
+      nineGlowCells: [],
+    });
+    persistSnapshot(get());
   },
 
   selectCell: (cell) => {
@@ -441,6 +556,14 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
     const derived = deriveBoardFromHistory(state.initialPuzzle, nextHistory);
     const solved = isGridSolved(derived.grid);
+    const nextStats = finalizeCompletionIfNeeded(
+      state.isSolved,
+      solved,
+      state.stats,
+      state.elapsedSeconds,
+      state.isDaily,
+      state.dailyDateKey,
+    );
     soundEngine.playChord([1, 3, 5, 8]);
     hapticsEngine.onUnitComplete();
 
@@ -451,6 +574,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
       theoryMode: false,
       theoryGrid: createEmptyGrid(),
       isSolved: solved,
+      finaleDismissed: false,
+      stats: nextStats,
       completionNotice: solved
         ? null
         : state.pureMode &&
@@ -511,6 +636,14 @@ export const useGameStore = create<GameStore>((set, get) => ({
     set({ completionNotice: null });
   },
 
+  dismissFinale: () => {
+    set({ finaleDismissed: true, finaleActiveCell: null });
+  },
+
+  setFinaleActiveCell: (cell) => {
+    set({ finaleActiveCell: cell });
+  },
+
   setLockedDigit: (digit) => {
     soundEngine.unlock();
     set({ lockedDigit: digit });
@@ -524,7 +657,6 @@ export const useGameStore = create<GameStore>((set, get) => ({
     if (cell === null || cell < 0 || cell >= CELL_COUNT) return;
     if ((state.initialPuzzle[cell] ?? 0) !== 0) return;
 
-    // Teori Modu aktifse ayri hayalet murekkep katmanina yaz
     if (state.theoryMode && !options?.forceNote) {
       if ((state.grid[cell] ?? 0) !== 0) return;
       const nextTheory = cloneGrid(state.theoryGrid);
@@ -614,6 +746,14 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
     const allFilled = Array.from(derived.grid).every((v) => v !== 0);
     const solved = isGridSolved(derived.grid);
+    const nextStats = finalizeCompletionIfNeeded(
+      state.isSolved,
+      solved,
+      state.stats,
+      state.elapsedSeconds,
+      state.isDaily,
+      state.dailyDateKey,
+    );
     const notice =
       allFilled && !solved
         ? 'Tahta tamamlandı ama bazı hücreler doğru değil; çatlak veya dikişleri kontrol et.'
@@ -624,6 +764,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
       grid: derived.grid,
       notes: derived.notes,
       isSolved: solved,
+      finaleDismissed: solved ? false : state.finaleDismissed,
+      stats: nextStats,
       completionNotice: notice,
       poppedCell: nextVal !== 0 ? cell : null,
       popSeq: nextVal !== 0 ? state.popSeq + 1 : state.popSeq,
@@ -737,6 +879,23 @@ export const useGameStore = create<GameStore>((set, get) => ({
     hapticsEngine.setEnabled(nextPrefs.hapticsEnabled);
     savePrefsLocal(nextPrefs);
     set(nextPrefs);
+  },
+
+  exportBackup: () => exportBackupJson(),
+
+  importBackup: (rawJson) => {
+    const ok = importBackupJson(rawJson);
+    if (!ok) return false;
+    const prefs = loadPrefsLocal();
+    const stats = loadStatsLocal();
+    soundEngine.setEnabled(prefs.soundEnabled);
+    hapticsEngine.setEnabled(prefs.hapticsEnabled);
+    set({
+      ...prefs,
+      stats,
+    });
+    void get().hydrate();
+    return true;
   },
 
   tickSecond: () => {
